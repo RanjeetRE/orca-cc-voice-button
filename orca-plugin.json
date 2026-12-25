@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "cc-voice-button",
+  "publisher": "ranjeetre",
+  "name": "CC Voice Button",
+  "version": "1.0.5",
+  "description": "A button for Claude Code's /voice feature, in Orca's message box. Click it or hold Space and talk: your words appear while you speak, and nothing is sent until you press Enter. Windows only. Not made by Anthropic.",
+  "author": {
+    "name": "RanjeetRE"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "icon": "images/icon.png",
+  "cover": {
+    "path": "images/banner.png",
+    "alt": "CC Voice Button: a message box with words appearing as they are spoken, and an orange mic button labelled /voice"
+  },
+  "main": "worker.mjs",
+  "capabilities": [],
+  "contributes": {
+    "commands": [
+      {
+        "id": "voice.toggle",
+        "title": "CC Voice Button: Start or stop dictation"
+      },
+      {
+        "id": "voice.cancel",
+        "title": "CC Voice Button: Cancel dictation"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "voice",
+        "text": "Voice",
+        "icon": "info",
+        "tone": "neutral",
+        "tooltip": "CC Voice Button",
+        "command": "voice.toggle"
+      }
+    ]
+  }
+}

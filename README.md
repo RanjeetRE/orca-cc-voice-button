@@ -1,0 +1,77 @@
+# CC Voice Button
+
+![CC Voice Button](images/banner.png)
+
+**A button for Claude Code's `/voice` feature, in [Orca](https://onorca.dev)'s message box.**
+
+It does not reinvent anything: Claude Code's own `/voice` does the listening and writing. Orca chats cannot run
+`/voice`, so this plugin gives it a button there. Your words appear in the box while you talk, and nothing is sent
+until you press Enter.
+
+*Not made, endorsed or supported by Anthropic or by Orca.*
+
+![The mic in Orca's message box](images/in-orca.png)
+
+## Use
+
+| You do | What happens |
+|---|---|
+| Hold **Space** in the message box, talk, let go | The words stay in the box |
+| Click the mic, talk, click again | The words stay in the box |
+| Press **Enter** while it listens | Writes down your last words, then sends |
+| Right-click the mic | Cancels and takes the words back |
+
+## You need
+
+- Windows 11 (Windows 10 should work, but has not been tried), and Orca 1.4.300 or newer
+- [Claude Code](https://code.claude.com), signed in with a claude.ai account (`/voice` needs one)
+- Speech in one of the [languages `/voice` supports](https://code.claude.com/docs/en/voice-dictation)
+
+## Install
+
+In Orca: **Settings → Plugins**, or `orca plugin install RanjeetRE/orca-cc-voice-button`.
+
+The first time, a Claude Code window asks whether you trust an empty folder
+(`%LOCALAPPDATA%\cc-voice-button\listener`). Answer it once; the window hides itself again.
+
+## How it works
+
+1. A hidden Claude Code runs next to Orca, with no tools and no MCP servers. It is your own, unchanged Claude Code
+   with your own sign-in.
+2. The mic starts its dictation. The plugin reads the words from that window and types them into Orca's message box.
+3. A hook blocks every sentence inside the hidden Claude Code, so it never answers and uses none of your Claude messages.
+
+Orca does not let plugins add buttons to the message box yet
+([stablyai/orca#48817](https://github.com/stablyai/orca/pull/48817)), so the mic is a small window that sits in the first free spot of the button row. It stays put while Orca rebuilds a chat,
+and fades a little while it is not sure or not ready.
+
+## Privacy and trust
+
+- **Your voice** goes to Anthropic for transcription, as with `/voice` in a terminal. Nothing goes anywhere else.
+- **Your words are not kept on your PC.** The hidden Claude Code runs without session history, and
+  `cc-voice-button.log` holds times and lengths only.
+- **Keys:** it checks whether Space is held while Orca is in front, and catches Space and Enter only while it is
+  listening. It does not record keys.
+- **No ready-made program is shipped.** On first start the plugin builds `app/*.cs` on your PC with the C# compiler that is
+  part of Windows. An antivirus may still ask about it, because it types text into another window.
+
+## Limits
+
+- Windows only.
+- It reads Claude Code's screen and finds Orca's message box by its shape, so an update of either can break it until this
+  plugin is updated.
+- Windows' accessibility features are switched on in Orca while it runs, which can cost a little speed.
+
+## Remove
+
+Remove the plugin in Orca, then delete `%LOCALAPPDATA%\cc-voice-button`.
+
+## Development
+
+`build.cmd` compiles `dev.exe`. `test\run.cmd` checks the typing rules and the place of the mic on simulated message
+boxes; nothing appears on screen.
+
+---
+
+Not made, endorsed or supported by Anthropic or by Orca. Claude and Claude Code are trademarks of Anthropic.
+MIT licensed.
