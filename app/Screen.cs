@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
@@ -41,7 +43,7 @@ namespace CCVoiceButton {
     }
   }
 
-  interface IBox { bool Focused(); string Value(); void Edit(int back, string add); }
+  interface IBox { bool Focused(); string Value(); void Edit(int back, string add); void Move(int by); void End(); bool CanPut(); void Put(string all); bool Awake(); bool Same(); void Adopt(); }
 
   class Target : IBox {
     readonly string app; public volatile bool Front; Rect place = Rect.Empty; public Rect Perm { get { return place; } set { place = value; } } public AutomationElement Box; AutomationElement perm; IntPtr hwnd; public IntPtr Window { get { return hwnd; } } readonly object gate = new object(); DateTime lastFind = DateTime.MinValue;
@@ -56,9 +58,18 @@ namespace CCVoiceButton {
     // Look again soon after anything new, and then every second; that only reads the row, which is quick.
     static readonly int[] Looks = { 130, 200, 300, 500, 1000 }; int look; DateTime nextLook = DateTime.MinValue;
     public volatile Seen Last; Rect[] rects = new Rect[0]; double high, drop, room; bool full; Rect above = Rect.Empty, band = Rect.Empty;
+    // While you talk and work in another window: is our place in Orca still in sight?
+    public volatile bool Busy, Shown;
+    bool Uncovered() {
+      try {
+        if (perm == null || hwnd == IntPtr.Zero || !N.IsWindow(hwnd) || N.IsIconic(hwnd)) return false; var r = perm.Current.BoundingRectangle; if (!Ok(r)) return false; if (r != place && Last != null && Last.What == Found.Row) { Perm = r; Tell(Shape(true)); }
+        var at = new N.POINT { X = (int)(r.X + r.Width / 2), Y = (int)(r.Y + r.Height / 2) }; return N.GetAncestor(N.WindowFromPoint(at), 2) == hwnd;
+      } catch { return false; }
+    }
     // Called a few times a second from a background thread.
     public void Refresh() {
-      var h = Foreground(); Front = h != IntPtr.Zero && !N.IsIconic(h); if (!Front) return;
+      var h = Foreground(); Front = h != IntPtr.Zero && !N.IsIconic(h); if (!Front) { Shown = Busy && Uncovered(); return; }
+      if (toEnd && Focused()) End();   // back from another window: the cursor belongs behind the words that came meanwhile
       var now = DateTime.UtcNow; bool alive = false;
       if (h == hwnd && perm != null && Box != null) try {
         var c = perm.Current; var r = c.BoundingRectangle; alive = Ok(r) && !c.IsOffscreen && Near(Box, r);
@@ -150,7 +161,32 @@ namespace CCVoiceButton {
         Keys.Chord(0x11, 0x23); return true;   // Ctrl+End: go on after what is already there
       } return false;
     }
-    public void Edit(int back, string add) { Keys.Edit(back, add); }
+    public void Edit(int back, string add) { if (toEnd) End(); Keys.Edit(back, add); }
+    public void Move(int by) { Keys.Move(by); }
+    public void End() { toEnd = false; Keys.Chord(0x11, 0x23); }
+    // Orca is behind another window, so keys would go there. Windows' accessibility interface can set the text of the box
+    // all the same, without touching the keyboard, the front window or the clipboard. It sets the whole text at once.
+    Accessibility.IAccessible hand; AutomationElement mine; volatile bool toEnd;
+    public bool Awake() { return Foreground() != IntPtr.Zero; }
+    public bool Same() { var b = Box; try { return mine != null && b != null && Automation.Compare(mine, b); } catch { return false; } }
+    public void Adopt() {
+      hand = null; mine = Box; try {
+        var r = mine.Current.BoundingRectangle; var iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        for (var c = IntPtr.Zero; (c = N.FindWindowExW(hwnd, c, "Chrome_RenderWidgetHostHWND", null)) != IntPtr.Zero; ) {
+          object o; N.AccessibleObjectFromWindow(c, 0xFFFFFFFC, ref iid, out o); var a = o as Accessibility.IAccessible; for (int i = 0; i < 8 && a != null; i++) { var b = a.accFocus as Accessibility.IAccessible; if (b == null) break; a = b; }
+          if (a == null) continue; int x, y, w, h; a.accLocation(out x, out y, out w, out h, 0); if (Convert.ToInt32(a.get_accRole(0)) == 42 && Math.Abs(x - r.X) < 3 && Math.Abs(y - r.Y) < 3 && Math.Abs(w - r.Width) < 3) { hand = a; return; }
+        }
+      } catch { }
+    }
+    // Only for plain text in one paragraph: files, mentions or several lines would not survive it.
+    public bool CanPut() {
+      if (hand == null || !Same()) return false; try { var v = Value(); if (v == null || v.Trim('\n').IndexOf('\n') >= 0) return false; foreach (AutomationElement e in mine.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition)) if (e.Current.ControlType != ControlType.Text) return false; return true; } catch { return false; }
+    }
+    public void Put(string all) {
+      hand.set_accValue(0, all); toEnd = true; bool here = Focused(); if (here) { Thread.Sleep(30); End(); return; }
+      // The cursor may only move when the box is the field that has it; else your typing elsewhere in Orca would jump here.
+      try { Thread.Sleep(30); object q; if (mine.Current.HasKeyboardFocus && mine.TryGetCurrentPattern(TextPattern.Pattern, out q)) { var r = ((TextPattern)q).DocumentRange.Clone(); r.MoveEndpointByRange(System.Windows.Automation.Text.TextPatternRangeEndpoint.Start, r, System.Windows.Automation.Text.TextPatternRangeEndpoint.End); r.Select(); } } catch { }
+    }
     // The text in the box; an empty box reports its grey hint as text, so that counts as nothing.
     public string Value() {
       var b = Box; if (b == null) return null; object p;
@@ -169,6 +205,7 @@ namespace CCVoiceButton {
     static void Send(List<N.INPUT> l) { if (l.Count > 0) N.SendInput(l.Count, l.ToArray(), Marshal.SizeOf(typeof(N.INPUT))); }
     public static void Chord(ushort mod, ushort vk) { uint ext = vk >= 0x21 && vk <= 0x28 ? 1u : 0u; Send(new List<N.INPUT> { K(mod, 0, 0), K(vk, 0, ext), K(vk, 0, ext | 2), K(mod, 0, 2) }); }
     public static void Enter() { Send(new List<N.INPUT> { K(13, 0x1C, 0), K(13, 0x1C, 2) }); }
+    public static void Move(int by) { var l = new List<N.INPUT>(); ushort k = (ushort)(by < 0 ? 0x25 : 0x27); for (int i = Math.Abs(by); i > 0; i--) { l.Add(K(k, 0, 1)); l.Add(K(k, 0, 3)); } Send(l); }
     public static void Edit(int back, string add) {
       var l = new List<N.INPUT>(); for (int i = 0; i < back; i++) { l.Add(K(8, 0, 0)); l.Add(K(8, 0, 2)); }
       foreach (var c in add) { l.Add(K(0, c, 4)); l.Add(K(0, c, 4 | 2)); } Send(l);
@@ -177,26 +214,114 @@ namespace CCVoiceButton {
 
   // Keeps the words in the box equal to what was heard so far, touching only its own words.
   class Typist {
-    readonly IBox t; string own = "", lead = ""; bool started; public bool Frozen, Gone; public Typist(IBox t) { this.t = t; }
-    static string Norm(string s) { return s == null ? null : System.Text.RegularExpressions.Regex.Replace(s, "\\s+", " ").Trim(); }
+    public const int Near = 120; const int Part = 150;   // how many letters a correction may go back while you speak; how many go into the box at once
+    readonly IBox t; string own = "", lead = "", start = "", was = "", goal = ""; bool started, doubt, broken, blind; string all = ""; public int Puts; int recent, tries; public int Tick = 40; DateTime odd = DateTime.MinValue, held = DateTime.MinValue; public bool Frozen, Gone, Bad; public int Holds, Longest, Back; public Typist(IBox t) { this.t = t; }
+    static string Norm(string s) { return s == null ? null : Regex.Replace(s, "\\s+", " ").Trim(); }
+    static string Letters(string s) { var b = new StringBuilder(s.Length); foreach (var c in s) if (char.IsLetterOrDigit(c)) b.Append(char.ToLowerInvariant(c)); return b.ToString(); }
+    static int Same(string a, string b) { int k = 0; while (k < a.Length && k < b.Length && a[k] == b[k]) k++; return k; }
     public string Own { get { return own; } }
-    // True when the box now shows the text; false = the box is not in front, try again later.
+
+    // While you speak. At every pause Claude takes the words it is not sure of off its screen and puts them back a moment later.
+    // Your words stay where they are; only new words, and small corrections near the end, go into the box.
+    public void Live(string text) {
+      if (text.Length == 0 || Gone || broken) return; bool sure = true; var next = own.Length == 0 ? text : Frozen ? (Fewer(own, text) ? own : text) : Follow(own, text, out sure); var now = DateTime.UtcNow;
+      if (sure) odd = DateTime.MinValue; else { if (odd == DateTime.MinValue) odd = now; if ((now - odd).TotalMilliseconds < 1500) next = own; }
+      if (next == own && text.Length < own.Length) { if (held == DateTime.MinValue) { held = now; Holds++; } Longest = Math.Max(Longest, (int)(now - held).TotalMilliseconds); } else held = DateTime.MinValue;
+      if (next != own) Update(next);
+    }
+    // What the box should show, going from the words that are in it to the ones Claude shows now. Not sure = wait and see if it stays like that.
+    public static string Follow(string own, string text, out bool sure) {
+      sure = true; int k = Same(own, text); if (k == own.Length) return text;
+      if (Fewer(own, text)) return own;
+      if (own.Length - k <= Near) { sure = text.Length >= own.Length - 15; return text; }
+      // Something far back changed (a comma, a capital). Leave it for the end and only add what is new after the last three words both have.
+      var a = Regex.Matches(own, "\\S+"); var b = Regex.Matches(text, "\\S+"); Func<Match, string> w = delegate(Match m) { return Letters(m.Value); };
+      for (int i = a.Count - 1; i >= 2 && own.Length - a[i].Index - a[i].Length <= Near; i--)
+        for (int d = 0; d <= 60; d++) { int j = i + (d % 2 == 0 ? d / 2 : -(d + 1) / 2); if (j < 2 || j >= b.Count || w(a[i]) != w(b[j]) || w(a[i - 1]) != w(b[j - 1]) || w(a[i - 2]) != w(b[j - 2])) continue; int e = a[i].Index + a[i].Length, f = b[j].Index + b[j].Length; if (j == b.Count - 1) return own; var next = own.Substring(0, e) + text.Substring(f); sure = next.Length >= own.Length - 15; return next; }
+      sure = false; return text;
+    }
+
+    // The same words as before, or only the first part of them.
+    public static bool Fewer(string before, string now) { return Letters(before).StartsWith(Letters(now), StringComparison.Ordinal); }
+    // The words that come after the ones already in the box. Rather a word twice than a word lost.
+    public static string New(string had, string text) {
+      if (text.StartsWith(had, StringComparison.Ordinal)) return text.Substring(had.Length); if (Fewer(had, text)) return "";
+      var a = Regex.Matches(had, "\\S+"); var b = Regex.Matches(text, "\\S+");
+      for (int i = a.Count - 1; i >= 2 && i > a.Count - 40; i--) for (int d = 0; d <= 60; d++) { int j = i + (d % 2 == 0 ? d / 2 : -(d + 1) / 2); if (j < 2 || j >= b.Count) continue; bool same = true; for (int q = 0; q < 3 && same; q++) same = Letters(a[i - q].Value) == Letters(b[j - q].Value); if (same) { int e = b[j].Index + b[j].Length; if (char.IsLetterOrDigit(a[i].Value[a[i].Length - 1])) while (e > b[j].Index && !char.IsLetterOrDigit(text[e - 1])) e--; return text.Substring(e); } }
+      return b.Count > a.Count ? text.Substring(b[Math.Max(0, a.Count - 1)].Index) : "";
+    }
+
+    // The end: the box must show the exact text, whatever happened on the way. False = Orca is not in front, try again later.
+    public bool Finish(string text) {
+      if (!Update(text)) return false; if (Gone || Frozen) return true;
+      if (blind && !t.Awake()) return true; var v = Still(Norm(text)); if (v == null || Norm(v).IndexOf(Norm(text), StringComparison.Ordinal) >= 0) { broken = false; return true; }
+      if (!v.StartsWith(start, StringComparison.Ordinal) || tries >= 4) { Bad = true; return true; }
+      tries++; if (Whole(start + lead + text)) return blind; if (!t.Focused()) { tries--; return false; } t.End(); int n = v.Length - start.Length; while (n > 0) { if (!t.Focused()) return false; int p = Math.Min(Part, n); t.Edit(p, ""); n -= p; Rest(p); }   // some of my keys went elsewhere: write my part again
+      for (int i = 0; i < (lead + text).Length; i += Part) { if (!t.Focused()) return false; var p = (lead + text).Substring(i, Math.Min(Part, (lead + text).Length - i)); t.Edit(0, p); Rest(p.Length); }
+      return false;   // look once more
+    }
+    // The box is another one now, or empty because the message was sent. What it had is done; the words after that go on in a new piece.
+    string done = "";
+    public void Next() { done = done.Length > 0 && own.Length > 0 ? done + " " + own : done + own; own = lead = start = was = goal = all = ""; Gone = Frozen = started = doubt = broken = blind = false; recent = tries = 0; t.Adopt(); }
+    public string Rest(string text) { if (done.Length == 0) return text; var r = New(done, text).TrimStart(' ', ',', '.', '?', '!'); return Letters(r).Length == 0 ? "" : r; }
+    // The whole text at once. While Orca is out of sight it takes the text but does not show it to us, so then we go by what we gave it.
+    bool Whole(string text) {
+      if (!t.CanPut()) return false; t.Put(text); all = text; Puts++; var o = Norm(text); for (int i = 0; i < 10; i++) { if (Norm(t.Value() ?? "").IndexOf(o, StringComparison.Ordinal) >= 0) { blind = false; recent = 0; return true; } Thread.Sleep(Tick); } blind = true; recent = 500; return true;
+    }
+
+    // True when the box now shows exactly this text; false = the box is not in front, try again later.
     public bool Update(string text) {
-      if (text == own) return true; if (Gone) return true; if (!t.Focused()) return false;
-      if (!started) { var v = t.Value(); lead = !string.IsNullOrEmpty(v) && Norm(v).Length > 0 && !char.IsWhiteSpace(v[v.Length - 1]) ? " " : ""; started = true; if (lead.Length > 0) t.Edit(0, lead); }
+      if (text == own && !doubt) return true; if (Gone) return true; bool here = t.Focused(); if (!here && !t.CanPut()) return false;
+      if (!started) { var v = t.Value(); lead = !string.IsNullOrEmpty(v) && Norm(v).Length > 0 && !char.IsWhiteSpace(v[v.Length - 1]) ? " " : ""; started = true; start = v ?? ""; if (lead.Length > 0 && here) t.Edit(0, lead); }
       Watch(); if (Gone) return true;
-      int k = 0; while (k < own.Length && k < text.Length && own[k] == text[k]) k++;
-      if (Frozen) { if (text.Length > own.Length) { t.Edit(0, text.Substring(own.Length)); own = text; } return true; }   // you typed in between: only add
-      t.Edit(own.Length - k, text.Substring(k)); own = text; return true;
+      if (!here) { if (Frozen) { var plus = New(own, text); if (Letters(plus).Length > 0 && !Whole((blind ? all : t.Value() ?? all) + plus)) return false; } else if (!Whole(start + lead + text)) return false; own = text; return true; }
+      if (Frozen) { var more = New(own, text); for (int i = 0; i < more.Length; i += Part) { if (!t.Focused()) return false; int m = Math.Min(Part, more.Length - i); t.Edit(0, more.Substring(i, m)); own = text.Substring(0, text.Length - more.Length + i + m); Rest(m); } own = text; return true; }   // you typed in between: only add
+      was = own; goal = text; int k = Same(own, text), back = own.Length - k; Back = Math.Max(Back, back);
+      if (back > Near && Whole(start + lead + text)) { own = text; return true; } if (back > Near) { var c = Changes(own, text); if (c != null) return InPlace(c, text); }
+      while (own.Length > k) { if (!t.Focused()) return false; int n = Math.Min(Part, own.Length - k); t.Edit(n, ""); own = own.Substring(0, own.Length - n); Rest(n); if (!t.Focused()) { doubt = true; return false; } }
+      while (own.Length < text.Length) { if (!t.Focused()) return false; var p = text.Substring(own.Length, Math.Min(Part, text.Length - own.Length)); t.Edit(0, p); own += p; Rest(p.Length); if (!t.Focused()) { doubt = true; return false; } }
+      return true;
     }
-    // Did you send the message or change my words meanwhile?
+    void Rest(int n) { recent += n; if (n >= Part) Thread.Sleep(20); }   // recent = keys that may not have arrived yet
+    struct Change { public int At, Out; public string In; }
+    // Word by word, what differs. Null = too much, or letters where one step of the arrow key is not one letter.
+    static List<Change> Changes(string a, string b) {
+      foreach (var s in new[] { a, b }) foreach (var c in s) if (c < 32 || (c > 0x2FF && (c < 0x2010 || c > 0x2027))) return null;
+      var x = Regex.Matches(a, "\\s+|\\w+|[^\\w\\s]"); var y = Regex.Matches(b, "\\s+|\\w+|[^\\w\\s]"); int p = 0, q = 0; while (p < x.Count && p < y.Count && x[p].Value == y[p].Value) p++; while (q < x.Count - p && q < y.Count - p && x[x.Count - 1 - q].Value == y[y.Count - 1 - q].Value) q++;
+      int n = x.Count - p - q, m = y.Count - p - q; if ((long)n * m > 15000000) return null; var g = new ushort[n + 1, m + 1]; var xs = new string[n]; var ys = new string[m]; for (int i = 0; i < n; i++) xs[i] = x[p + i].Value; for (int j = 0; j < m; j++) ys[j] = y[p + j].Value;
+      for (int i = n - 1; i >= 0; i--) for (int j = m - 1; j >= 0; j--) g[i, j] = xs[i] == ys[j] ? (ushort)(g[i + 1, j + 1] + 1) : Math.Max(g[i + 1, j], g[i, j + 1]);
+      var l = new List<Change>(); int u = 0, v = 0, at = 0, moved = 0; for (int i = 0; i < p; i++) at += x[i].Length;
+      while (u < n || v < m) {
+        if (u < n && v < m && xs[u] == ys[v]) { at += xs[u].Length; u++; v++; continue; }
+        var c = new Change { At = at }; var add = new StringBuilder(); while ((u < n || v < m) && !(u < n && v < m && xs[u] == ys[v])) { if (v >= m || (u < n && g[u + 1, v] >= g[u, v + 1])) { c.Out += xs[u].Length; at += xs[u].Length; u++; } else { add.Append(ys[v]); v++; } }
+        c.In = add.ToString(); moved += c.Out + c.In.Length; l.Add(c);
+      }
+      return moved > a.Length / 2 ? null : l;
+    }
+    // Corrections far back: walk there with the arrow keys and change only those words, so nothing you said disappears from view.
+    bool InPlace(List<Change> c, string text) {
+      int at = own.Length; own = text; broken = true;   // when you leave Orca halfway, Finish sees that the text is not right yet
+      for (int i = c.Count - 1; i >= 0; i--) { if (!Walk(c[i].At + c[i].Out - at) || !t.Focused()) return true; t.Edit(c[i].Out, c[i].In); Rest(c[i].Out + c[i].In.Length); at = c[i].At + c[i].In.Length; }
+      if (Walk(text.Length - c[0].At - c[0].In.Length)) broken = false; return true;
+    }
+    bool Walk(int by) { while (by != 0) { if (!t.Focused()) return false; int n = Math.Max(-Part, Math.Min(Part, by)); t.Move(n); by -= n; recent += Math.Abs(n); if (Math.Abs(n) == Part) Thread.Sleep(10); } return true; }
+
+    // My own letters may still be on their way: wait until the box shows these words, or stands still.
+    string Still(string o) {
+      var v = t.Value(); int still = 0, need = 8 + Math.Min(500, recent * 3 / 40); for (int i = 0; i < 1500 && still < need && v != null && Norm(v).IndexOf(o, StringComparison.Ordinal) < 0; i++) { Thread.Sleep(Tick); var w = t.Value(); still = w == v ? still + 1 : 0; v = w; }
+      if (v != null && Norm(v).IndexOf(o, StringComparison.Ordinal) >= 0) recent = 0; return v;
+    }
+    // Did you send the message or change my words meanwhile? Only a box that stands still can tell: my own letters may still be on their way.
     public void Watch() {
-      if (own.Length == 0 || Gone) return; var v = Norm(t.Value()); if (v == null) return;
-      if (v.IndexOf(Norm(own), StringComparison.Ordinal) >= 0) return;
-      for (int i = 0; i < 8; i++) { Thread.Sleep(40); v = Norm(t.Value()); if (v == null || v.IndexOf(Norm(own), StringComparison.Ordinal) >= 0) return; }
+      if (own.Length == 0 && !doubt || Gone || broken) return; if (blind) { if (!t.Awake()) return; blind = false; } if (recent > 0 && !t.Focused()) doubt = true;
+      if (!doubt) { var o1 = Norm(own); var v1 = t.Value(); if (v1 == null) return; if (Norm(v1).IndexOf(o1, StringComparison.Ordinal) >= 0) { recent = 0; return; } }
+      var o = Norm(own); var raw = Still(doubt ? Norm(start + lead + own) + "\n" : o); if (raw == null) return; var v = Norm(raw);
+      // You went to another window just while I typed, so the last keys went there: go on from what did arrive.
+      if (doubt) { doubt = false; recent = 0; if (raw.StartsWith(start, StringComparison.Ordinal)) { var mine = raw.Substring(start.Length); if (lead.Length > 0 && mine.StartsWith(lead)) mine = mine.Substring(lead.Length); if (own.StartsWith(mine, StringComparison.Ordinal) || was.StartsWith(mine, StringComparison.Ordinal) || goal.StartsWith(mine, StringComparison.Ordinal)) { own = mine; return; } } }
+      if (v.IndexOf(o, StringComparison.Ordinal) >= 0) return;
       // Neither the start nor the end of my words is left: the message was sent (or the chat changed).
-      var o = Norm(own); int n = Math.Min(8, o.Length); if (v.Length == 0 || (v.IndexOf(o.Substring(0, n), StringComparison.Ordinal) < 0 && v.IndexOf(o.Substring(o.Length - n), StringComparison.Ordinal) < 0)) Gone = true; else Frozen = true;
+      int n = Math.Min(8, o.Length); if (v.Length == 0 || (v.IndexOf(o.Substring(0, n), StringComparison.Ordinal) < 0 && v.IndexOf(o.Substring(o.Length - n), StringComparison.Ordinal) < 0)) Gone = true; else Frozen = true;
     }
-    public void Undo() { if (own.Length > 0 && !Frozen && !Gone && t.Focused()) { Watch(); if (!Frozen && !Gone) t.Edit(own.Length + lead.Length, ""); } own = ""; }
+    public void Undo() { if (own.Length > 0 && !Frozen && !Gone && t.Focused()) { Watch(); if (!Frozen && !Gone) { int n = own.Length + lead.Length; while (n > 0 && t.Focused()) { int p = Math.Min(Part, n); t.Edit(p, ""); n -= p; if (p == Part) Thread.Sleep(20); } } } own = ""; }
   }
 }

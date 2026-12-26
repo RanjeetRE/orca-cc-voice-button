@@ -2,9 +2,8 @@
   "manifestVersion": 2,
   "execution": "trusted-worker",
   "id": "cc-voice-button",
-  "publisher": "ranjeetre",
   "name": "CC Voice Button",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "A button for Claude Code's /voice feature, in Orca's message box. Click it or hold Space and talk: your words appear while you speak, and nothing is sent until you press Enter. Windows only. Not made by Anthropic.",
   "author": {
     "name": "RanjeetRE"

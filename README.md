@@ -20,6 +20,7 @@ until you press Enter.
 | Click the mic, talk, click again | The words stay in the box |
 | Press **Enter** while it listens | Writes down your last words, then sends |
 | Right-click the mic | Cancels and takes the words back |
+| Switch to another window and keep talking | The words keep coming into Orca's message box |
 
 ## You need
 
@@ -39,6 +40,8 @@ The first time, a Claude Code window asks whether you trust an empty folder
 1. A hidden Claude Code runs next to Orca, with no tools and no MCP servers. It is your own, unchanged Claude Code
    with your own sign-in.
 2. The mic starts its dictation. The plugin reads the words from that window and types them into Orca's message box.
+   While you work in another window it sets the text of the box through Windows' accessibility interface instead, without
+   touching your keyboard or clipboard.
 3. A hook blocks every sentence inside the hidden Claude Code, so it never answers and uses none of your Claude messages.
 
 Orca does not let plugins add buttons to the message box yet
@@ -51,13 +54,16 @@ and fades a little while it is not sure or not ready.
 - **Your words are not kept on your PC.** The hidden Claude Code runs without session history, and
   `cc-voice-button.log` holds times and lengths only.
 - **Keys:** it checks whether Space is held while Orca is in front, and catches Space and Enter only while it is
-  listening. It does not record keys.
+  listening and the keyboard is in the message box. It does not record keys.
 - **No ready-made program is shipped.** On first start the plugin builds `app/*.cs` on your PC with the C# compiler that is
   part of Windows. An antivirus may still ask about it, because it types text into another window.
 
 ## Limits
 
 - Windows only.
+- `/voice` itself stops after 10 minutes, or after 1 minute without words.
+- If the message box holds a file, a mention or several lines, your words wait until you are back in the box. They wait in
+  memory only, so closing Orca meanwhile loses them.
 - It reads Claude Code's screen and finds Orca's message box by its shape, so an update of either can break it until this
   plugin is updated.
 - Windows' accessibility features are switched on in Orca while it runs, which can cost a little speed.
@@ -65,6 +71,11 @@ and fades a little while it is not sure or not ready.
 ## Remove
 
 Remove the plugin in Orca, then delete `%LOCALAPPDATA%\cc-voice-button`.
+
+## Changes
+
+- **1.0.6** Words no longer disappear when you pause or talk for minutes. They keep coming while another window is in front,
+  and the last ones are kept when you send the message while talking.
 
 ## Development
 

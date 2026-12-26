@@ -25,6 +25,9 @@ namespace CCVoiceButton {
     [DllImport("kernel32", SetLastError = true)] public static extern bool SetConsoleWindowInfo(IntPtr h, bool abs, ref SMALL_RECT r);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool ReadConsoleOutputCharacterW(IntPtr h, [Out] char[] b, int n, COORD at, out int read);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool WriteConsoleInputW(IntPtr h, INPUT_RECORD[] r, int n, out int w);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct FONT { public int cb, n; public short X, Y; public int fam, weight; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string face; }
+    [DllImport("kernel32", SetLastError = true)] public static extern bool SetCurrentConsoleFontEx(IntPtr h, bool max, ref FONT f);
+    [DllImport("kernel32")] public static extern COORD GetLargestConsoleWindowSize(IntPtr h);
     [DllImport("kernel32", SetLastError = true)] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);
     [DllImport("kernel32", SetLastError = true)] public static extern bool TerminateProcess(IntPtr h, int code);
     [DllImport("kernel32", SetLastError = true)] public static extern int WaitForSingleObject(IntPtr h, int ms);
@@ -44,6 +47,12 @@ namespace CCVoiceButton {
     [DllImport("user32")] public static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, int flags);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32")] public static extern bool IsWindow(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [DllImport("user32")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32")] public static extern IntPtr GetAncestor(IntPtr h, int kind);
+    [DllImport("user32", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("oleacc")] public static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [DllImport("user32")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32")] public static extern bool SystemParametersInfo(int a, int p, ref int v, int f);

@@ -16,7 +16,7 @@ namespace CCVoiceButton {
 
   class MicWindow : Window {
     readonly string root; readonly Target target; readonly IListener ear; readonly bool spaceKey;
-    Mode mode = Mode.Idle; string tip = ""; volatile bool stop, cancel, sendAfter, ready; bool enterKey, warned; readonly AutoResetEvent go = new AutoResetEvent(false); IntPtr hwnd;
+    Mode mode = Mode.Idle; string tip = ""; volatile bool stop, cancel, sendAfter, ready, elsewhere; bool enterKey, warned; readonly AutoResetEvent go = new AutoResetEvent(false); IntPtr hwnd;
     readonly Border back = new Border(); readonly System.Windows.Shapes.Path mic = new System.Windows.Shapes.Path(); readonly Ellipse ring = new Ellipse(); readonly ToolTip hint = new ToolTip(); readonly TextBlock label = new TextBlock(); readonly Grid face = new Grid(); const double Tall = Target.Tall, Wide = Target.Wide;
     DateTime down, spaceAt = DateTime.MinValue; bool startedByPress, spaceDown, spaceUsed, hotkey; int holdMs = 450; Rect placed = Rect.Empty; readonly Steady steady = new Steady(); DateTime told = DateTime.MinValue; DateTime lastUse = DateTime.UtcNow;
     static readonly Color On = Color.FromRgb(0xDD, 0x6B, 0x20);
@@ -42,14 +42,14 @@ namespace CCVoiceButton {
       Loaded += delegate {
         int d = 1; N.SystemParametersInfo(22, 0, ref d, 0); holdMs = Math.Min(450, (d + 1) * 250 - 40);
         Run(Work); Run(delegate { while (true) { target.Refresh(); Thread.Sleep(target.Front ? 100 : 250); } });
-        var t = new DispatcherTimer(DispatcherPriority.Input); t.Interval = TimeSpan.FromMilliseconds(25); t.Tick += delegate { Place(); if (spaceKey) Space(); EnterKey((mode == Mode.Listening || mode == Mode.Writing) && target.Front); }; t.Start(); Set(Mode.Idle, null);
+        var t = new DispatcherTimer(DispatcherPriority.Input); t.Interval = TimeSpan.FromMilliseconds(25); t.Tick += delegate { Place(); if (spaceKey) Space(); EnterKey((mode == Mode.Listening || mode == Mode.Writing) && target.Front && !elsewhere); }; t.Start(); Set(Mode.Idle, null);
       };
     }
     static void Run(ThreadStart f) { var t = new Thread(f); t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start(); }
     void Log(string s) { try { var f = System.IO.Path.Combine(root, "cc-voice-button.log"); if (File.Exists(f) && new FileInfo(f).Length > 200000) File.Delete(f); File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff ") + s + "\r\n"); } catch { } }
 
     void Place() {
-      bool text; var g = target.Last; var r = steady.Next(g, DateTime.UtcNow, target.Front, mode != Mode.Idle && mode != Mode.Error, out text);
+      bool text; var g = target.Last; var r = steady.Next(g, DateTime.UtcNow, target.Front || (target.Busy && target.Shown), mode != Mode.Idle && mode != Mode.Error, out text);
       if (r.IsEmpty) { if (Visibility == Visibility.Visible) { Visibility = Visibility.Hidden; if (target.Front) Log("mic hidden: " + (g == null ? "" : g.What.ToString())); } placed = Rect.Empty; return; }
       N.RECT w; if (g.Window.Width > 0 && N.GetWindowRect(target.Window, out w) && w.R - w.L == (int)g.Window.Width && w.B - w.T == (int)g.Window.Height) r.Offset(w.L - g.Window.X, w.T - g.Window.Y);   // you drag Orca's window: go with it
       if (r != placed) { if (!placed.IsEmpty && Math.Abs(placed.X - r.X) > 2 && (DateTime.UtcNow - told).TotalMilliseconds > 500) { told = DateTime.UtcNow; Log("mic moved by " + (int)(r.X - placed.X) + " px" + (g.Follow ? " with its neighbour" : "")); } placed = r; label.Visibility = text ? Visibility.Visible : Visibility.Collapsed; face.Width = text ? Wide : Tall; N.SetWindowPos(hwnd, new IntPtr(-1), (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, 0x10); }
@@ -68,7 +68,7 @@ namespace CCVoiceButton {
       } else if (!isDown && spaceDown) { spaceDown = false; if (hotkey) { N.UnregisterHotKey(hwnd, 1); hotkey = false; Finish(); } }
     }
     public void Toggle() { if (mode == Mode.Idle || mode == Mode.Error) Begin(); else Finish(); }
-    void Begin() { stop = cancel = sendAfter = false; Set(Mode.Starting, null); go.Set(); }
+    void Begin() { stop = cancel = sendAfter = elsewhere = false; Set(Mode.Starting, null); go.Set(); }
     void Finish() { stop = true; }
     public void Cancel() { cancel = true; stop = true; }
 
@@ -105,19 +105,25 @@ namespace CCVoiceButton {
     void Speak() {
       var sw = System.Diagnostics.Stopwatch.StartNew(); if (!target.Focus()) { Log("no message box: " + target.Why); Set(Mode.Error, "Click in the message box first"); return; }
       string err; bool ok = ear.Start(out err); ready = ok || ready; if (!ok) { Log("not started: " + err); Set(Mode.Error, err); return; }
-      long t0 = sw.ElapsedMilliseconds; Set(Mode.Listening, null); var w = new Typist(target); bool self = false; long first = 0;
+      long t0 = sw.ElapsedMilliseconds; Set(Mode.Listening, null); var w = new Typist(target); target.Adopt(); target.Busy = true; try { bool self = false; long first = 0; string heard = "";
       while (!stop) {
-        var s = ear.Text(); if (s.Length > 0) { if (first == 0) first = sw.ElapsedMilliseconds; w.Update(s); w.Watch(); } if (w.Gone) { cancel = true; break; }
-        if (!ear.Recording()) { self = true; break; } Thread.Sleep(60);
+        var s = ear.Text(); if (s.Length > 0) { if (first == 0) first = sw.ElapsedMilliseconds; if (!Typist.Fewer(heard, s)) heard = s; w.Live(w.Rest(s)); w.Watch(); } if (w.Gone) { if (target.Same()) break; Log("another chat: going on there"); w.Next(); }   // sent = done; another chat = go on in its box
+        if (!ear.Recording()) { self = true; break; } elsewhere = !target.Focused(); Thread.Sleep(60);   // Enter is only ours while the keyboard is in the message box
       }
-      if (cancel) { ear.Cancel(); w.Undo(); Log(w.Gone ? "message was sent while speaking" : "cancelled"); Set(Mode.Idle, null); return; }
-      Set(Mode.Writing, null); long t1 = sw.ElapsedMilliseconds; string last = ear.Stop();
-      if (last.Length > 0) for (int i = 0; i < 600 && !w.Update(last); i++) Thread.Sleep(100);   // Orca is not in front: wait up to a minute
-      Log("started in " + t0 + " ms, first words after " + first + " ms, " + last.Length + " letters, finished in " + (sw.ElapsedMilliseconds - t1) + " ms" + (self ? ", stopped by itself" : "") + (w.Frozen ? ", you typed in between" : "") + (w.Gone ? ", the message was already sent" : "") + (w.Own != last && !w.Frozen && !w.Gone ? ", NOT all typed" : ""));
-      if (sendAfter && !w.Gone && (last.Length == 0 || w.Own.Length > 0) && target.Focused()) {
+      if (cancel) { ear.Cancel(); w.Undo(); Log("cancelled"); Set(Mode.Idle, null); return; }
+      Set(Mode.Writing, null); long t1 = sw.ElapsedMilliseconds; string last = ear.Stop(); if (last.Length + 15 < heard.Length && Typist.Fewer(heard, last)) { Log("Claude's final text was " + (heard.Length - last.Length) + " letters shorter than what it had shown: kept the longer one"); last = heard; } long t2 = sw.ElapsedMilliseconds; int live = w.Own.Length;
+      // The box is not in front: your words wait here until it is, however long that takes. Click in the box or on the mic to get them, right-click to throw them away.
+      bool sentBefore = false; int waits = 0, left = 0; stop = false;
+      while (last.Length > 0 && !cancel) {
+        if (w.Gone) { sentBefore = true; w.Next(); } var rest = w.Rest(last); left = sentBefore ? rest.Length : 0; if (rest.Length == 0 || (w.Finish(rest) && !w.Gone)) break;
+        if (++waits == 10) Set(Mode.Writing, "Your words are waiting: click in the message box"); elsewhere = !target.Focused(); if (stop) { stop = false; target.Focus(); } Thread.Sleep(100);
+      }
+      Log("started in " + t0 + " ms, first words after " + first + " ms, " + last.Length + " letters after " + (t1 - t0) / 1000 + " s, finished in " + (t2 - t1) + " + " + (sw.ElapsedMilliseconds - t2) + " ms (live " + live + " letters, kept through " + w.Holds + " pauses up to " + w.Longest + " ms, corrected up to " + w.Back + " letters back, " + w.Puts + " times without the keyboard)" + (self ? ", stopped by itself" : "") + (w.Frozen ? ", you typed in between" : "") + (sentBefore ? ", you sent the message meanwhile, " + left + " letters put into the box again" : "") + (w.Bad ? ", the box does NOT show it all" : "") + (cancel ? ", thrown away" : ""));
+      if (sendAfter && !sentBefore && !w.Bad && !cancel && (last.Length == 0 || w.Own.Length > 0) && target.Focused()) {
         Dispatcher.Invoke(new Action(delegate { mode = Mode.Idle; EnterKey(false); })); Thread.Sleep(80); Keys.Enter(); Log("sent with Enter"); Set(Mode.Idle, null); return;
       }
-      if (last.Length == 0) Set(Mode.Error, "Heard no words"); else Set(Mode.Idle, null);
+      if (last.Length == 0) Set(Mode.Error, "Heard no words"); else if (w.Bad) Set(Mode.Error, "Please check the text in the box"); else Set(Mode.Idle, null);
+      } finally { target.Busy = false; }
     }
   }
 

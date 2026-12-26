@@ -52,16 +52,23 @@ namespace CCVoiceButton {
       N.SetConsoleCtrlHandler(IntPtr.Zero, true);
       hin = N.CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); hout = N.CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
       if (hin == Bad || hout == Bad) throw new Exception("Claude's hidden window cannot be read (" + Marshal.GetLastWin32Error() + ")");
-      N.CSBI c; if (N.GetConsoleScreenBufferInfo(hout, out c)) {
-        int w = Math.Min(220, Math.Max((int)c.max.X, 100)), h = Math.Min(50, Math.Max((int)c.max.Y, 25));
-        N.SetConsoleScreenBufferSize(hout, new N.COORD(Math.Max(w, (int)c.size.X), Math.Max(h, (int)c.size.Y))); var r = new N.SMALL_RECT(); r.R = (short)(w - 1); r.B = (short)(h - 1); N.SetConsoleWindowInfo(hout, true, ref r); N.SetConsoleScreenBufferSize(hout, new N.COORD(w, Math.Max(h, (int)c.size.Y)));
-      }
+      Size(4, 200);
     }
+    // Claude's input box shows less than half of its window's height and then scrolls, so a long talk would run out of sight.
+    // Nobody looks at this window: tiny letters make it tall enough for the 10 minutes Claude listens at most.
+    bool Size(int letter, int rows) {
+      var f = new N.FONT(); f.cb = Marshal.SizeOf(typeof(N.FONT)); f.Y = (short)letter; f.fam = 54; f.weight = 400; f.face = "Consolas"; N.SetCurrentConsoleFontEx(hout, false, ref f);
+      N.CSBI c; if (!N.GetConsoleScreenBufferInfo(hout, out c)) return false; var most = N.GetLargestConsoleWindowSize(hout); int w = Math.Max(80, Math.Min(letter > 8 ? 120 : 220, (int)most.X)), h = Math.Max(25, Math.Min(rows, (int)most.Y));
+      var r = new N.SMALL_RECT(); r.R = (short)(Math.Min(w, (int)c.size.X) - 1); r.B = (short)(Math.Min(h, c.win.B - c.win.T + 1) - 1); N.SetConsoleWindowInfo(hout, true, ref r);   // first inside both sizes, then the new one
+      N.SetConsoleScreenBufferSize(hout, new N.COORD(w, h)); r.R = (short)(w - 1); r.B = (short)(h - 1); return N.SetConsoleWindowInfo(hout, true, ref r);
+    }
+    List<string> look; DateTime looked = DateTime.MinValue;   // one look at the screen serves everybody for a moment
     public List<string> Rows() {
+      if (look != null && (DateTime.UtcNow - looked).TotalMilliseconds < 20) return look; look = null;
       var l = new List<string>(); N.CSBI c; if (hout == Bad || !N.GetConsoleScreenBufferInfo(hout, out c)) return l;
-      int w = c.win.R - c.win.L + 1; var b = new char[w]; int n;
+      int w = c.win.R - c.win.L + 1; var b = new char[w]; int n;   // row by row: a wide sign takes two places but is one letter, and would shift all rows after it
       for (int y = c.win.T; y <= c.win.B; y++) { if (!N.ReadConsoleOutputCharacterW(hout, b, w, new N.COORD(c.win.L, y), out n)) break; l.Add(new string(b, 0, n).TrimEnd(' ', '\0')); }
-      return l;
+      look = l; looked = DateTime.UtcNow; return l;
     }
     void Key(char ch, int vk, int ctrl) {
       var r = new N.INPUT_RECORD[2]; for (int i = 0; i < 2; i++) { r[i].type = 1; r[i].down = i == 0 ? 1 : 0; r[i].repeat = 1; r[i].vk = (short)vk; r[i].ch = ch; r[i].ctrl = ctrl; }
@@ -88,8 +95,13 @@ namespace CCVoiceButton {
         return Clean(sb.ToString());
       } return null;
     }
-    static bool Rec(List<string> rows) { foreach (var r in rows) if (r.IndexOf("tap to send", StringComparison.OrdinalIgnoreCase) >= 0 || Regex.IsMatch(r, "\u25CF\\s*REC")) return true; return false; }
-    static bool Busy(List<string> rows) { foreach (var r in rows) if (r.IndexOf("ranscribing", StringComparison.OrdinalIgnoreCase) >= 0 || r.IndexOf("finalizing", StringComparison.OrdinalIgnoreCase) >= 0) return true; return false; }
+    // What the microphone does stands under the input box or in a short line just above it. The rows further up hold your own words, so they do not count.
+    static bool Near(List<string> rows, string what) {
+      int i = InputRow(rows), end = rows.Count - 1; while (end > 0 && !Regex.IsMatch(rows[end].Trim(), Rule)) end--;
+      for (int k = 0; k < rows.Count; k++) if ((k > end || ((i < 0 || (k < i && k >= i - 4)) && rows[k].Trim().Length < 60)) && Regex.IsMatch(rows[k], what, RegexOptions.IgnoreCase)) return true; return false;
+    }
+    static bool Rec(List<string> rows) { return Near(rows, "tap to send|\u25CF\\s*REC"); }
+    static bool Busy(List<string> rows) { return Near(rows, "transcribing|finalizing"); }
     static bool Hint(string p) { return p != null && Regex.IsMatch(p, "^Try \""); }
 
     public bool Ensure() {
@@ -100,14 +112,14 @@ namespace CCVoiceButton {
         // those questions are for the person to answer, never for this program.
         bool shown = false; var win = N.GetConsoleWindow();
         for (int i = 0; i < 6000; i++) {
-          if (Prompt(Rows()) != null) { if (shown) { N.ShowWindow(win, N.SW_HIDE); Ask(null); } Thread.Sleep(500); Clear(); TypeForTest("warming up"); Key('\r', 13, 0); sent = DateTime.UtcNow; waiting = true; return true; }
-          if (!Alive) return false; if (!shown && (i == 80 || (i > 12 && i % 5 == 0 && Rows().Exists(delegate(string r) { return r.IndexOf("to confirm", StringComparison.OrdinalIgnoreCase) >= 0; })))) { shown = true; var at = Where(); N.ShowWindow(win, 4); N.SetWindowPos(win, new IntPtr(-1), at.X, at.Y, 0, 0, 0x51); N.SetWindowPos(win, new IntPtr(-2), 0, 0, 0, 0, 0x13); Ask("Answer Claude's question in the window that opened"); } Thread.Sleep(100);
+          if (Prompt(Rows()) != null) { if (shown) { N.ShowWindow(win, N.SW_HIDE); Size(4, 200); Ask(null); } Thread.Sleep(500); Clear(); TypeForTest("warming up"); Key('\r', 13, 0); sent = DateTime.UtcNow; waiting = true; return true; }
+          if (!Alive) return false; if (!shown && (i == 80 || (i > 12 && i % 5 == 0 && Rows().Exists(delegate(string r) { return r.IndexOf("to confirm", StringComparison.OrdinalIgnoreCase) >= 0; })))) { shown = true; var at = Where(); Size(16, 30); Thread.Sleep(300); N.ShowWindow(win, 4); N.SetWindowPos(win, new IntPtr(-1), at.X, at.Y, 0, 0, 0x51); N.SetWindowPos(win, new IntPtr(-2), 0, 0, 0, 0, 0x13); Ask("Answer Claude's question in the window that opened"); } Thread.Sleep(100);
         }
         return false;
       }
     }
     void Clear() {
-      for (int i = 0; i < 12; i++) { var p = Prompt(Rows()); if (string.IsNullOrEmpty(p) || Hint(p)) { empty = p ?? ""; return; } Key('\x15', 0x55, 8); Thread.Sleep(60); }
+      for (int i = 0; i < 12; i++) { var p = Prompt(Rows()); if (p == "" || Hint(p)) { empty = p; return; } Key('\x15', 0x55, 8); Thread.Sleep(60); }
       empty = Prompt(Rows()) ?? "";   // whatever is left is a hint, not text
     }
     public bool Start(out string error) {
@@ -124,15 +136,20 @@ namespace CCVoiceButton {
     public string Text() { var p = Prompt(Rows()) ?? ""; return p == empty || Hint(p) ? "" : p; }
     string Heard() { try { if (!File.Exists(heard)) return null; var s = File.ReadAllText(heard); File.Delete(heard); return s; } catch { return null; } }
     // Tap again: with three or more words Claude submits the sentence, and our hook blocks it there.
+    // A long sentence is shown shortened on Claude's screen, so its exact words come from the hook.
+    const int Short = 1000;
     public string Stop() {
-      var rows = Rows(); var old = Submitted(rows); string last = Text(); int quiet = 0; if (Rec(rows)) Key(' ', 0x20, 0);
-      for (int i = 0; i < 400; i++) {
-        Thread.Sleep(25); rows = Rows(); var t = Text(); if (t.Length > 0) { if (t != last) quiet = 0; last = t; }
-        if (t.Length == 0) { var s = Submitted(rows); if (s != null && s != old) { sent = DateTime.UtcNow; waiting = true; return s; } var h = Heard(); if (h != null) { sent = DateTime.UtcNow.AddSeconds(-8); return h.Trim(); } }
-        if (Rec(rows) || Busy(rows)) { quiet = 0; continue; }
-        if (++quiet > (t.Length > 0 ? 24 : 60)) break;   // one or two words stay in the line; silence leaves nothing
+      var rows = Rows(); var old = Submitted(rows); string last = Text(), seen = null; bool tapped = Rec(rows); if (tapped) Key(' ', 0x20, 0);
+      var t0 = DateTime.UtcNow; var quiet = t0; var gone = DateTime.MaxValue;
+      while ((DateTime.UtcNow - t0).TotalSeconds < 20) {
+        Thread.Sleep(25); rows = Rows(); var t = Text(); var now = DateTime.UtcNow; if (t.Length > last.Length || (t.Length > 0 && !last.StartsWith(t))) { last = t; quiet = now; }   // fewer words for a moment is not the end result
+        var h = Heard(); if (h != null) { sent = now.AddSeconds(-8); waiting = false; blocked = now; return h.Trim(); }
+        if (seen == null) { var s = Submitted(rows); if (s != null && s != old) { if (s.Length < Short && s.Length + 40 > last.Length) { sent = now; waiting = true; return s; } seen = s; gone = now; } }
+        if (Rec(rows) || Busy(rows)) { quiet = now; continue; }
+        if (seen != null) { if ((now - gone).TotalSeconds > 5) break; continue; }
+        if ((now - quiet).TotalMilliseconds > (tapped && last.Split(' ').Length > 2 ? 10000 : t.Length == 0 ? 1600 : 700)) break;   // one or two words stay in the line; silence leaves nothing
       }
-      Clear(); return last.Trim();
+      if (seen != null && seen.Length > last.Length) last = seen; Clear(); return last.Trim();
     }
     // The hook writes the sentence down a moment after we have it from the screen. Take it away, so nothing spoken stays on disk.
     public void Tidy() { if (waiting && (Heard() != null || (DateTime.UtcNow - sent).TotalSeconds > 8)) { waiting = false; blocked = DateTime.UtcNow; } }

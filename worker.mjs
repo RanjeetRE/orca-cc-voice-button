@@ -11,7 +11,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const APP = join(HERE, 'app')
 const DATA = join(process.env.LOCALAPPDATA || '', 'cc-voice-button')
 const NET = join(process.env.SystemRoot || 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319')
-const LIBS = ['PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationClient', 'UIAutomationTypes', 'System.Xaml', 'System.Web.Extensions', 'System.Drawing']
+const LIBS = ['PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIAutomationClient', 'UIAutomationTypes', 'System.Xaml', 'System.Web.Extensions', 'System.Drawing', 'Accessibility']
 
 let host = null
 let child = null
