@@ -46,7 +46,7 @@ namespace CCVoiceButton {
   interface IBox { bool Focused(); string Value(); void Edit(int back, string add); void Move(int by); void End(); bool CanPut(); void Put(string all); bool Awake(); bool Same(); void Adopt(); }
 
   class Target : IBox {
-    readonly string app; public volatile bool Front; Rect place = Rect.Empty; public Rect Perm { get { return place; } set { place = value; } } public AutomationElement Box; AutomationElement perm; IntPtr hwnd; public IntPtr Window { get { return hwnd; } } readonly object gate = new object(); DateTime lastFind = DateTime.MinValue;
+    readonly string app; public volatile bool Front; Rect place = Rect.Empty; public Rect Perm { get { return place; } set { place = value; } } public AutomationElement Box; Thing perm; IntPtr hwnd; public IntPtr Window { get { return hwnd; } } readonly object gate = new object(); DateTime lastFind = DateTime.MinValue;
     public Target(string app) { this.app = app; }
     static bool Ok(Rect r) { return !r.IsEmpty && r.Width > 5 && r.Height > 5; }
 
@@ -62,7 +62,7 @@ namespace CCVoiceButton {
     public volatile bool Busy, Shown;
     bool Uncovered() {
       try {
-        if (perm == null || hwnd == IntPtr.Zero || !N.IsWindow(hwnd) || N.IsIconic(hwnd)) return false; var r = perm.Current.BoundingRectangle; if (!Ok(r)) return false; if (r != place && Last != null && Last.What == Found.Row) { Perm = r; Tell(Shape(true)); }
+        if (perm == null || hwnd == IntPtr.Zero || !N.IsWindow(hwnd) || N.IsIconic(hwnd)) return false; var c = perm.Again(); var r = c.At; c.Free(); if (!Ok(r)) return false; if (r != place && Last != null && Last.What == Found.Row) { Perm = r; Tell(Shape(true)); }
         var at = new N.POINT { X = (int)(r.X + r.Width / 2), Y = (int)(r.Y + r.Height / 2) }; return N.GetAncestor(N.WindowFromPoint(at), 2) == hwnd;
       } catch { return false; }
     }
@@ -72,7 +72,7 @@ namespace CCVoiceButton {
       if (toEnd && Focused()) End();   // back from another window: the cursor belongs behind the words that came meanwhile
       var now = DateTime.UtcNow; bool alive = false;
       if (h == hwnd && perm != null && Box != null) try {
-        var c = perm.Current; var r = c.BoundingRectangle; alive = Ok(r) && !c.IsOffscreen && Near(Box, r);
+        var c = perm.Again(); var r = c.At; c.Free(); alive = Ok(r) && !c.Hidden && Near(Box, r);
         if (alive) { bool moved = r != place; var over = Cover(r); if (over != Found.Row) Tell(new Seen { What = over }); else if (moved || Last == null || Last.What != Found.Row) { Perm = r; Tell(Shape(moved)); } if (moved) look = 0; }
       } catch { alive = false; }
       if (h == hwnd && alive && now < nextLook) return;
@@ -97,51 +97,56 @@ namespace CCVoiceButton {
     }
     // Is something else drawn over the button? A menu: yes. Something that holds the whole box: Orca may just be rebuilding it.
     protected virtual Found Cover(Rect r) {
-      try {
-        var top = AutomationElement.FromPoint(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)); var e = top; for (int i = 0; i < 4 && e != null; i++) { if (Automation.Compare(e, perm)) return Found.Row; e = TreeWalker.ControlViewWalker.GetParent(e); }
-        var q = top.Current.BoundingRectangle; if (Math.Abs(q.X - r.X) < 5 && Math.Abs(q.Y - r.Y) < 5 && Math.Abs(q.Width - r.Width) < 9) return Found.Row;   // the same button, made anew
+      var seen = new List<Thing>(); try {
+        var top = Thing.Point(r.X + r.Width / 2, r.Y + r.Height / 2); var e = top; for (int i = 0; i < 4 && e != null; i++) { seen.Add(e); if (e.Is(perm)) return Found.Row; e = i < 3 ? e.Parent() : null; }
+        var q = top.At; if (Math.Abs(q.X - r.X) < 5 && Math.Abs(q.Y - r.Y) < 5 && Math.Abs(q.Width - r.Width) < 9) return Found.Row;   // the same button, made anew
         return Ok(q) && q.Contains(Box.Current.BoundingRectangle) ? Found.Unsure : Found.Menu;
-      } catch { return Found.Unsure; }
+      } catch { return Found.Unsure; } finally { Thing.Free(seen, null); }
     }
-    static readonly ControlType[] Kinds = { ControlType.Button, ControlType.ComboBox, ControlType.CheckBox, ControlType.SplitButton, ControlType.MenuItem, ControlType.Hyperlink, ControlType.Text, ControlType.Image };
-    static readonly System.Windows.Automation.Condition Things = new OrCondition(Array.ConvertAll<ControlType, System.Windows.Automation.Condition>(Kinds, delegate(ControlType t) { return new PropertyCondition(AutomationElement.ControlTypeProperty, t); }));
-    static CacheRequest Facts() { var c = new CacheRequest(); foreach (var p in new[] { AutomationElement.BoundingRectangleProperty, AutomationElement.ControlTypeProperty, AutomationElement.IsOffscreenProperty, AutomationElement.HasKeyboardFocusProperty, AutomationElement.ClassNameProperty }) c.Add(p); return c; }
-    AutomationElement area;   // the part of the window that holds the message box and its row of buttons
+    static readonly IWhat Things = Thing.Of(Thing.Button, Thing.ComboBox, Thing.CheckBox, Thing.SplitButton, Thing.MenuItem, Thing.Link, Thing.Text, Thing.Image), Edits = Thing.Of(Thing.Edit);
+    Thing area;   // the part of the window that holds the message box and its row of buttons
 
     // The whole window: which message box is it? The one with the keyboard, or else the first with buttons under it.
     void Find(IntPtr h) {
-      AutomationElement box = null, holder = null;
+      Thing box = null, holder = null; var seen = new List<Thing>();
       try {
-        AutomationElementCollection edits; using (Facts().Activate()) edits = AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
-        var l = new List<AutomationElement>(); foreach (AutomationElement e in edits) if (!e.Cached.IsOffscreen && Ok(e.Cached.BoundingRectangle) && e.Cached.ClassName.IndexOf("ProseMirror") >= 0) { if (e.Cached.HasKeyboardFocus) l.Insert(0, e); else l.Add(e); }
-        foreach (var e in l) { var p = e; for (int up = 0; up < 5 && box == null; up++) { p = TreeWalker.ControlViewWalker.GetParent(p); if (p == null) break; if (Row(p, e.Cached.BoundingRectangle).Count >= 3) { box = e; holder = p; } } if (box != null) break; }
+        var top = Thing.Window(h); seen.Add(top); var edits = top.All(Edits); seen.AddRange(edits);
+        var l = new List<Thing>(); foreach (var e in edits) if (!e.Hidden && Ok(e.At) && e.Class.IndexOf("ProseMirror") >= 0) { if (e.HasKeys) l.Insert(0, e); else l.Add(e); }
+        foreach (var e in l) { var p = e; for (int up = 0; up < 5 && box == null; up++) { p = p.Parent(); if (p == null) break; seen.Add(p); var row = Row(p, e.At); Thing.Free(row, null); if (row.Count >= 3) { box = e; holder = p; } } if (box != null) break; }
       } catch { }
-      lock (gate) { area = holder; Box = box; } if (box == null || !Settle()) { perm = null; Tell(new Seen { What = Found.Nothing }); }
+      var b = box == null ? null : ForTyping(h, box);
+      lock (gate) { area = b == null ? null : holder; Box = b; } if (b == null || !Settle()) { perm = null; Tell(new Seen { What = Found.Nothing }); }
+      Thing.Free(seen, holder);
+    }
+    // Typing uses the older interface. It is asked for the box only when that is a new one, because every such search keeps some memory.
+    AutomationElement ForTyping(IntPtr h, Thing box) {
+      var now = Box; try { if (now != null && box.Is(now.GetRuntimeId()) && Ok(now.Current.BoundingRectangle)) return now; } catch { }
+      try { foreach (AutomationElement e in AutomationElement.FromHandle(h).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))) if (box.Is(e.GetRuntimeId())) return e; } catch { }
+      return null;
     }
     // Everything that stands in the row under the box, from left to right.
-    static List<AutomationElement> Row(AutomationElement holder, Rect q) {
-      AutomationElementCollection all; using (Facts().Activate()) all = holder.FindAll(TreeScope.Descendants, Things);
-      double top = 0, bottom = 0; foreach (AutomationElement b in all) { var r = b.Cached.BoundingRectangle; if (b.Cached.ControlType == ControlType.Button && !b.Cached.IsOffscreen && Ok(r) && r.Top > q.Bottom - 20 && r.Top < q.Bottom + 40 && r.Left > q.Left - 30 && r.Right < q.Right + 90 && (bottom == 0 || r.Top < top)) { top = r.Top; bottom = r.Bottom; } }
-      var row = new List<AutomationElement>(); if (bottom == 0) return row;
-      foreach (AutomationElement b in all) { var r = b.Cached.BoundingRectangle; if (b.Cached.IsOffscreen || !Ok(r) || r.Width > q.Width * 0.7 || r.Left < q.Left - 30 || r.Right > q.Right + 90) continue; double both = Math.Min(r.Bottom, bottom) - Math.Max(r.Top, top); if (both > Math.Min(r.Height, bottom - top) * 0.4) row.Add(b); }
-      row.Sort(delegate(AutomationElement x, AutomationElement y) { return x.Cached.BoundingRectangle.Left.CompareTo(y.Cached.BoundingRectangle.Left); }); return row;
+    static List<Thing> Row(Thing holder, Rect q) {
+      var all = holder.All(Things); var row = new List<Thing>();
+      double top = 0, bottom = 0; foreach (var b in all) { var r = b.At; if (b.Kind == Thing.Button && !b.Hidden && Ok(r) && r.Top > q.Bottom - 20 && r.Top < q.Bottom + 40 && r.Left > q.Left - 30 && r.Right < q.Right + 90 && (bottom == 0 || r.Top < top)) { top = r.Top; bottom = r.Bottom; } }
+      foreach (var b in all) { var r = b.At; double both = Math.Min(r.Bottom, bottom) - Math.Max(r.Top, top); if (bottom != 0 && !b.Hidden && Ok(r) && r.Width <= q.Width * 0.7 && r.Left >= q.Left - 30 && r.Right <= q.Right + 90 && both > Math.Min(r.Height, bottom - top) * 0.4) row.Add(b); else b.Free(); }
+      row.Sort(delegate(Thing x, Thing y) { return x.At.Left.CompareTo(y.At.Left); }); return row;
     }
     // Our place is the first free spot in that row, after the group at the left. It hangs on the thing left of it and moves along with it.
     bool Settle() {
-      try {
-        var q = Box.Current.BoundingRectangle; if (!Ok(q)) return false; var row = Row(area, q); if (row.Count < 3) return false;
-        double size = 0, mid = 0, free = 0; foreach (var b in row) { var r = b.Cached.BoundingRectangle; if (b.Cached.ControlType == ControlType.Button && r.Width < r.Height * 1.3 && (size == 0 || r.Height < size)) size = r.Height; }
-        if (size == 0) size = row[0].Cached.BoundingRectangle.Height;
-        double end = -1e9; AutomationElement last = null; bool found = false;
+      List<Thing> row = null; Thing me = null; try {
+        var q = Box.Current.BoundingRectangle; if (!Ok(q)) return false; row = Row(area, q); if (row.Count < 3) return false;
+        double size = 0, mid = 0, free = 0; foreach (var b in row) { var r = b.At; if (b.Kind == Thing.Button && r.Width < r.Height * 1.3 && (size == 0 || r.Height < size)) size = r.Height; }
+        if (size == 0) size = row[0].At.Height;
+        double end = -1e9; Thing last = null; bool found = false;
         for (int i = 0; i <= row.Count; i++) {
-          double left = i < row.Count ? row[i].Cached.BoundingRectangle.Left : Math.Max(q.Right, end);
+          double left = i < row.Count ? row[i].At.Left : Math.Max(q.Right, end);
           if (last != null && left - end >= size * 1.3) { found = true; free = left - end; break; }
-          if (i < row.Count && row[i].Cached.BoundingRectangle.Right > end) { last = row[i]; end = last.Cached.BoundingRectangle.Right; }
+          if (i < row.Count && row[i].At.Right > end) { last = row[i]; end = last.At.Right; }
         }
-        var a = (found ? last : row[0]).Cached.BoundingRectangle; mid = 0; int n = 0; foreach (var b in row) if (b.Cached.ControlType == ControlType.Button) { var r = b.Cached.BoundingRectangle; mid += r.Top + r.Height / 2; n++; } mid /= Math.Max(1, n);
-        full = !found; high = size; room = found ? free : 0; band = new Rect(q.Left - 40, mid - size, q.Width + 140, size * 2); above = new Rect(q.Left, q.Top - size * 1.6, size, size); drop = mid - (a.Top + a.Height / 2); perm = found ? last : row[0]; Perm = a;
-        rects = row.ConvertAll(delegate(AutomationElement b) { return b.Cached.BoundingRectangle; }).ToArray(); var over = Cover(a); Tell(over == Found.Row ? Shape(false) : new Seen { What = over }); return true;
-      } catch { return false; }
+        var a = (found ? last : row[0]).At; mid = 0; int n = 0; foreach (var b in row) if (b.Kind == Thing.Button) { var r = b.At; mid += r.Top + r.Height / 2; n++; } mid /= Math.Max(1, n);
+        full = !found; high = size; room = found ? free : 0; band = new Rect(q.Left - 40, mid - size, q.Width + 140, size * 2); above = new Rect(q.Left, q.Top - size * 1.6, size, size); drop = mid - (a.Top + a.Height / 2); me = found ? last : row[0]; if (me.Is(perm)) me = perm; perm = me; Perm = a;
+        rects = row.ConvertAll(delegate(Thing b) { return b.At; }).ToArray(); var over = Cover(a); Tell(over == Found.Row ? Shape(false) : new Seen { What = over }); return true;
+      } catch { return false; } finally { if (row != null) Thing.Free(row, me); }
     }
     public const double Tall = 28, Wide = 72;
     public string Why = "";

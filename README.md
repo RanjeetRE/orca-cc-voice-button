@@ -74,12 +74,14 @@ Remove the plugin in Orca, then delete `%LOCALAPPDATA%\cc-voice-button`.
 
 ## Changes
 
+- **1.0.7** Fixes a memory leak: the button kept a little memory with every look at Orca's window, which added up to
+  hundreds of MB in a day. It now stays flat.
 - **1.0.6** Words no longer disappear when you pause or talk for minutes. They keep coming while another window is in front,
   and the last ones are kept when you send the message while talking.
 
 ## Development
 
-`build.cmd` compiles `dev.exe`. `test\run.cmd` checks the typing rules and the place of the mic on simulated message
+`build.cmd` compiles `dev.exe`. `test\run.cmd` checks the typing rules, the place of the mic and the memory on simulated message
 boxes; nothing appears on screen.
 
 ---
