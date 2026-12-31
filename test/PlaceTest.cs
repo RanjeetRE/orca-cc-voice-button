@@ -16,7 +16,7 @@ namespace CCVoiceButton {
     static void Ui(Action a) { w.Dispatcher.Invoke(a); }
     static void Clear() { for (int i = c.Children.Count - 1; i >= 0; i--) if (c.Children[i] != e) c.Children.RemoveAt(i); }
     // As in the program: one thread looks, the other asks every 25 ms where the mic is. "trail" keeps every change.
-    static void Tick() { bool tx, was = calm.Faded; var g = t.Last; var r = calm.Next(g, DateTime.UtcNow, t.Front, busy, out tx); if (r != now) { trail += r.IsEmpty ? " hidden" : " " + Math.Round(r.X); now = r; } label = tx; if (calm.Faded && !was) fades++; }
+    static void Tick() { bool tx, was = calm.Faded; var g = t.Last; var r = calm.Next(g, DateTime.UtcNow, t.Front, busy, false, out tx); if (r != now) { trail += r.IsEmpty ? " hidden" : " " + Math.Round(r.X); now = r; } label = tx; if (calm.Faded && !was) fades++; }
     static void Run(int ms) { var end = DateTime.UtcNow.AddMilliseconds(ms); while (DateTime.UtcNow < end) { Tick(); Thread.Sleep(25); } }
     // Where is it, in the row's own units, and does it touch anything?
     static string Look() {
@@ -40,12 +40,37 @@ namespace CCVoiceButton {
         var d = t0.AddMilliseconds(ms); if (ms == -1000) g = new Seen { What = Found.Row, Mic = good, Text = true, Row = row, Times = 5, First = d.AddSeconds(-5) };
         while (k < steps.Length && steps[k].Item1 <= ms) { int m = steps[k++].Item2; g = m == 0 ? new Seen { What = Found.Nothing, First = d } : new Seen { What = Found.Row, Band = new Rect(3390, 1270, 860, 60), Mic = m == 1 ? good : new Rect(3466, 1286, 82, 32), Text = true, Row = m == 1 ? row : half, First = d }; }
         if (ms % 200 == 0 && ms > 900) g.Times++;
-        var r = q.Next(g, d, true, false, out tx); if (ms > -1000 && r != p) moves++; p = r; if (q.Faded && !was) fade++; was = q.Faded;
+        var r = q.Next(g, d, true, false, false, out tx); if (ms > -1000 && r != p) moves++; p = r; if (q.Faded && !was) fade++; was = q.Faded;
       }
       bool ok = moves == 0 && fade == 1 && !q.Faded && p == good; Console.WriteLine((ok ? "ok   " : "BAD  ") + "your recording: moved or blinked " + moves + " times, faded " + fade + " time"); if (!ok) bad++;
     }
+    // The neighbour is no longer drawn. A blink of Orca's buttons: ours stays. Really gone (you go to another bot): ours goes too and does not hang in the air.
+    static void Leaves() {
+      var here = new Rect(3496, 1288, 72, 28); var there = new Rect(3826, 1288, 72, 28); var row = new[] { new Rect(3431, 1286, 32, 32), new Rect(3465, 1288, 28, 28), new Rect(4100, 1288, 130, 28) };
+      // name, how long it is gone, does Orca say so (or does it name another place at once), where it is after, hidden after at most, right place after at most
+      var cases = new[] { Tuple.Create("a blink of 200 ms", 200, true, here, -1, 0), Tuple.Create("gone for 600 ms, same place after", 600, true, here, 300, 600), Tuple.Create("gone for 600 ms, other place after", 600, true, there, 300, 950), Tuple.Create("another place at once", 600, false, there, -1, 450) };
+      foreach (var c in cases) {
+        var q = new Steady(); var t0 = new DateTime(2026, 12, 31); bool tx; int hid = -1, right = -1; Seen g = null;
+        for (int ms = -1000; ms < 2500; ms += 25) {
+          var d = t0.AddMilliseconds(ms); if (ms == -1000) g = new Seen { What = Found.Row, Mic = here, Text = true, Row = row, Times = 5, First = d.AddSeconds(-5) };
+          if (ms == 50 && c.Item3) g = new Seen { What = Found.Unsure, First = d }; if (ms == (c.Item3 ? c.Item2 : 50)) g = new Seen { What = Found.Row, Mic = c.Item4, Text = true, Row = row, Band = new Rect(3390, 1270, 860, 60), First = d }; if (ms % 200 == 0 && ms > 50) g.Times++;
+          var r = q.Next(g, d, true, false, ms >= 0 && ms < (c.Item3 ? c.Item2 : 75), out tx); if (ms >= 0 && r.IsEmpty && hid < 0) hid = ms; if (r != c.Item4) right = -1; else if (right < 0) right = Math.Max(0, ms);
+        }
+        bool ok = (c.Item5 < 0 ? hid < 0 : hid >= 0 && hid <= c.Item5) && right >= 0 && right <= c.Item6; Console.WriteLine((ok ? "ok   " : "BAD  ") + "neighbour: " + c.Item1 + ": " + (hid < 0 ? "never hidden" : "hidden after " + hid + " ms") + ", right place after " + right + " ms"); if (!ok) bad++;
+      }
+    }
+    // Seeing whether a button is still drawn: made-up pictures, nothing is read from the screen.
+    class Fake : Drawn { public int[] P; protected override int[] Take(Rect r) { return P; } }
+    static int[] Pic(int paper, int ink, int from) { var p = new int[784]; for (int i = 0; i < p.Length; i++) p[i] = i >= from && i < from + 90 ? ink : paper; return p; }
+    static void Sees() {
+      var f = new Fake(); var r = new Rect(0, 0, 28, 28); Action<string, bool> say = delegate(string n, bool ok) { Console.WriteLine((ok ? "ok   " : "BAD  ") + n); if (!ok) bad++; };
+      f.P = Pic(0x1E1E1E, 0x1E1E1E, 0); say("an empty spot is not remembered as a button", !f.Keep(r) && !f.Gone());
+      f.P = Pic(0x1E1E1E, 0xC8C8C8, 300); say("a button is remembered and still there", f.Keep(r) && !f.Gone());
+      f.P = Pic(0x2D2D2D, 0xD2D2D2, 300); say("the mouse over it changes its colour a little: still there", !f.Gone());
+      f.P = Pic(0x1E1E1E, 0x1E1E1E, 0); say("nothing drawn there: gone", f.Gone()); f.P = Pic(0xFFFFFF, 0x202020, 500); say("something else drawn there: gone", f.Gone()); f.P = null; say("no picture: not gone", !f.Gone());
+    }
     static void Cases() {
-      Replay(); var look = new Thread(delegate() { while (true) { t.Refresh(); Thread.Sleep(100); } }); look.IsBackground = true; look.SetApartmentState(ApartmentState.MTA); look.Start();
+      Replay(); Leaves(); Sees(); var look = new Thread(delegate() { while (true) { t.Refresh(); Thread.Sleep(100); } }); look.IsBackground = true; look.SetApartmentState(ApartmentState.MTA); look.Start();
       Ui(delegate { B(44, 28); }); Run(1600); Is("normal chat", "75 with text");
       foreach (int late in new[] { 60, 130, 400 }) {   // Orca throws the box away and builds a new one, the permission button a moment later
         trail = ""; fades = 0; Ui(delegate { c.Children.Clear(); }); Run(30); Ui(delegate { e = new Box { Width = 700, Height = 50 }; Canvas.SetLeft(e, 10); Canvas.SetTop(e, 10); c.Children.Add(e); B(10, 28); B(600, 50); B(660, 28); }); Run(late); Ui(delegate { B(44, 28); }); Run(1800);

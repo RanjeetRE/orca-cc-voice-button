@@ -18,8 +18,10 @@ namespace CCVoiceButton {
   // Keeps the mic calm. Orca rebuilds the message box when you switch chats, and for most of a second a look at it can
   // find nothing, or half of it. A button that belongs there would not move, so ours does not either: it stays where it
   // is until something else is certain. It moves at once only when it hangs on a button that moves, or stands on one.
+  // "gone" = the button it hangs on is no longer drawn on the screen. A blink of Orca's buttons is let pass; after a quarter
+  // of a second ours goes too, and it is back with the first look that finds the row again.
   class Steady {
-    Rect cur = Rect.Empty; bool text; DateTime since = DateTime.MaxValue, odd = DateTime.MaxValue, calm = DateTime.MinValue; public bool Faded;
+    Rect cur = Rect.Empty, was = Rect.Empty; bool text; DateTime since = DateTime.MaxValue, left = DateTime.MaxValue, odd = DateTime.MaxValue, calm = DateTime.MinValue; public bool Faded;
     static bool Same(Rect a, Rect b) { return a.IsEmpty || b.IsEmpty ? a.IsEmpty == b.IsEmpty : Math.Abs(a.X - b.X) <= 1 && Math.Abs(a.Y - b.Y) <= 1 && Math.Abs(a.Width - b.Width) <= 1 && Math.Abs(a.Height - b.Height) <= 1; }
     static bool Hits(Rect a, Rect[] row) { if (!a.IsEmpty) foreach (var b in row) { var c = Rect.Intersect(a, b); if (!c.IsEmpty && c.Width > 2 && c.Height > 2) return true; } return false; }
     // Not sure for a moment: fade, do not blink. Full again only after a quiet quarter of a second, so it changes once.
@@ -27,8 +29,10 @@ namespace CCVoiceButton {
       if (yes) { if (odd == DateTime.MaxValue) odd = now; calm = DateTime.MaxValue; if ((now - odd).TotalMilliseconds >= 120) Faded = true; }
       else { odd = DateTime.MaxValue; if (calm == DateTime.MaxValue) calm = now; if (Faded && (now - calm).TotalMilliseconds >= 250) Faded = false; }
     }
-    public Rect Next(Seen g, DateTime now, bool front, bool busy, out bool withText) {
-      if (!front || g == null) { cur = Rect.Empty; since = odd = DateTime.MaxValue; Faded = false; withText = false; return cur; }
+    public Rect Next(Seen g, DateTime now, bool front, bool busy, bool gone, out bool withText) {
+      if (!front || g == null) { cur = Rect.Empty; since = left = odd = DateTime.MaxValue; Faded = false; withText = false; return cur; }
+      if (cur.IsEmpty || (!gone && g.What == Found.Row && Same(g.Mic, cur))) left = DateTime.MaxValue; else if (gone && left == DateTime.MaxValue) left = now;
+      if (left != DateTime.MaxValue && !busy && g.What != Found.Row && (now - left).TotalMilliseconds >= 250) { was = cur; cur = Rect.Empty; }
       if (g.What != Found.Row) {
         if (since == DateTime.MaxValue) since = now; double wait = g.What == Found.Menu ? 120 : g.What == Found.Unsure ? 900 : 700;
         if ((now - since).TotalMilliseconds >= wait && (g.What != Found.Nothing || g.Times >= 3)) cur = Rect.Empty;
@@ -37,10 +41,31 @@ namespace CCVoiceButton {
       since = DateTime.MaxValue; var want = g.Full ? (busy ? g.Above : Rect.Empty) : g.Mic; bool t = g.Text && !g.Full;
       if (!Same(want, cur) || t != text) { 
         // Still a free spot in the same row? Then there is no hurry: wait a second and a half, buttons may still be coming.
-        double wait = !cur.IsEmpty && g.Band.Contains(cur) ? 1500 : 300;
-        if (g.Follow || Hits(cur, g.Row) || (g.Times >= 2 && (now - g.First).TotalMilliseconds >= wait)) { cur = want; text = t; } }
+        double wait = !cur.IsEmpty && g.Band.Contains(cur) && left == DateTime.MaxValue ? 1500 : 300;
+        if (g.Follow || Hits(cur, g.Row) || (cur.IsEmpty && !was.IsEmpty && Same(want, was)) || (g.Times >= 2 && (now - g.First).TotalMilliseconds >= wait)) { cur = want; text = t; was = Rect.Empty; } }
       Doubt(!Same(want, cur), now); withText = text; return cur;
     }
+  }
+
+  // A small picture of one button on the screen, kept only as "which spots are drawn on", to see whether that button is still there.
+  // Orca's own list of its buttons is late or empty while it rebuilds a chat; the screen is not.
+  class Drawn {
+    int[] pic; readonly List<int> ink = new List<int>(); public Rect At = Rect.Empty;
+    static int Off(int a, int b) { return Math.Max(Math.Abs((a & 255) - (b & 255)), Math.Max(Math.Abs((a >> 8 & 255) - (b >> 8 & 255)), Math.Abs((a >> 16 & 255) - (b >> 16 & 255)))); }
+    static int[] Shot(Rect r) {
+      int w = Math.Min(200, (int)r.Width), h = Math.Min(60, (int)r.Height); if (w < 4 || h < 4) return null; IntPtr screen = N.GetDC(IntPtr.Zero), dc = N.CreateCompatibleDC(screen), bmp = N.CreateCompatibleBitmap(screen, w, h);
+      try { var old = N.SelectObject(dc, bmp); bool ok = N.BitBlt(dc, 0, 0, w, h, screen, (int)r.X, (int)r.Y, 0xCC0020); N.SelectObject(dc, old); var bits = new int[w * h]; return ok && N.GetDIBits(dc, bmp, 0, h, bits, new[] { 40, w, -h, 1 | 32 << 16, 0, 0, 0, 0, 0, 0, 0 }, 0) == h ? bits : null; }
+      finally { N.DeleteObject(bmp); N.DeleteDC(dc); N.ReleaseDC(IntPtr.Zero, screen); }
+    }
+    protected virtual int[] Take(Rect r) { return Shot(r); }
+    // Remember how it looks now. The most common colour is the paper, what stands out from it is the ink.
+    public bool Keep(Rect r) {
+      var p = Take(r); if (p == null) return false; var n = new Dictionary<int, int>(); int paper = 0, best = 0; foreach (var c in p) { int k; n.TryGetValue(c, out k); n[c] = ++k; if (k > best) { best = k; paper = c; } }
+      var l = new List<int>(); for (int i = 0; i < p.Length; i++) if (Off(p[i], paper) > 40) l.Add(i); if (l.Count < 12) return false; pic = p; ink.Clear(); ink.AddRange(l); At = r; return true;
+    }
+    // Most of the ink has another colour now: something else, or nothing, is drawn there.
+    public bool Gone() { if (At.IsEmpty) return false; var p = Take(At); if (p == null || p.Length != pic.Length) return false; int same = 0; foreach (var i in ink) if (Off(p[i], pic[i]) <= 40) same++; return same * 2 < ink.Count; }
+    public void Forget() { At = Rect.Empty; }
   }
 
   interface IBox { bool Focused(); string Value(); void Edit(int back, string add); void Move(int by); void End(); bool CanPut(); void Put(string all); bool Awake(); bool Same(); void Adopt(); }
@@ -66,6 +91,15 @@ namespace CCVoiceButton {
         var at = new N.POINT { X = (int)(r.X + r.Width / 2), Y = (int)(r.Y + r.Height / 2) }; return N.GetAncestor(N.WindowFromPoint(at), 2) == hwnd;
       } catch { return false; }
     }
+    // Is Orca in front at this very moment? Refresh knows it only a little later.
+    public bool Here { get { var h = N.GetForegroundWindow(); return Front && h != IntPtr.Zero && h == hwnd; } }
+    // Between two looks: is the button we hang on still drawn? If not, look again now.
+    protected Drawn drawn = new Drawn(); public volatile bool Gone; Rect seenAt = Rect.Empty; DateTime went = DateTime.MinValue;
+    public bool Watch() {
+      if (!Front) return false; N.RECT w; if (drawn.At != place || !N.GetWindowRect(hwnd, out w) || seenAt != new Rect(w.L, w.T, Math.Max(0, w.R - w.L), Math.Max(0, w.B - w.T))) { Gone = false; return false; }
+      bool g = drawn.Gone(), news = g && !Gone; Gone = g; if (news) { went = DateTime.UtcNow; nextLook = DateTime.MinValue; } return news;
+    }
+    void Remember() { var g = Last; if (Gone && (DateTime.UtcNow - went).TotalMilliseconds < 700) return; if (g != null && g.What == Found.Row && g.Times >= 2 && perm != null && !place.IsEmpty && drawn.Keep(place)) { seenAt = g.Window; Gone = false; } }
     // Called a few times a second from a background thread.
     public void Refresh() {
       var h = Foreground(); Front = h != IntPtr.Zero && !N.IsIconic(h); if (!Front) { Shown = Busy && Uncovered(); return; }
@@ -76,9 +110,10 @@ namespace CCVoiceButton {
         if (alive) { bool moved = r != place; var over = Cover(r); if (over != Found.Row) Tell(new Seen { What = over }); else if (moved || Last == null || Last.What != Found.Row) { Perm = r; Tell(Shape(moved)); } if (moved) look = 0; }
       } catch { alive = false; }
       if (h == hwnd && alive && now < nextLook) return;
+      if (h == hwnd && !alive && Gone && Last != null && Last.What == Found.Row) Tell(new Seen { What = Found.Unsure });   // gone for Orca and for the eye; the search below takes a while
       if ((now - lastFind).TotalMilliseconds < 110) return; lastFind = now;
       var was = Last; bool lost = h != hwnd || !alive; hwnd = h; if (lost || !Settle()) Find(h);
-      look = was != null && Last != null && was.What == Last.What && was.Mic == Last.Mic ? Math.Min(look + 1, Looks.Length - 1) : 0; nextLook = DateTime.UtcNow.AddMilliseconds(Looks[look]);
+      look = was != null && Last != null && was.What == Last.What && was.Mic == Last.Mic ? Math.Min(look + 1, Looks.Length - 1) : 0; nextLook = DateTime.UtcNow.AddMilliseconds(Looks[look]); Remember();
     }
     // The same answer as before counts as one more time; a new one starts at once.
     void Tell(Seen g) {

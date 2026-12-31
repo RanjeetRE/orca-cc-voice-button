@@ -45,7 +45,8 @@ The first time, a Claude Code window asks whether you trust an empty folder
 3. A hook blocks every sentence inside the hidden Claude Code, so it never answers and uses none of your Claude messages.
 
 Orca does not let plugins add buttons to the message box yet
-([stablyai/orca#48817](https://github.com/stablyai/orca/pull/48817)), so the mic is a small window that sits in the first free spot of the button row. It stays put while Orca rebuilds a chat,
+([stablyai/orca#48817](https://github.com/stablyai/orca/pull/48817)), so the mic is a small window that sits in the first free spot of the button row. It lies on Orca's window only, so other
+windows cover it. It stays put while Orca's buttons blink, leaves when they are gone for longer than a quarter of a second,
 and fades a little while it is not sure or not ready.
 
 ## Privacy and trust
@@ -55,6 +56,8 @@ and fades a little while it is not sure or not ready.
   `cc-voice-button.log` holds times and lengths only.
 - **Keys:** it checks whether Space is held while Orca is in front, and catches Space and Enter only while it is
   listening and the keyboard is in the message box. It does not record keys.
+- **Your screen:** while Orca is in front it looks at the pixels of one Orca button, the one next to the mic, to see
+  whether that is still there. They stay in memory for a moment and are never saved or sent.
 - **No ready-made program is shipped.** On first start the plugin builds `app/*.cs` on your PC with the C# compiler that is
   part of Windows. An antivirus may still ask about it, because it types text into another window.
 
@@ -74,6 +77,8 @@ Remove the plugin in Orca, then delete `%LOCALAPPDATA%\cc-voice-button`.
 
 ## Changes
 
+- **1.0.8** The button no longer shows for a moment over another window when you leave Orca, and no longer hangs in the air
+  when you go to a chat or bot that is still loading.
 - **1.0.7** Fixes a memory leak: the button kept a little memory with every look at Orca's window, which added up to
   hundreds of MB in a day. It now stays flat.
 - **1.0.6** Words no longer disappear when you pause or talk for minutes. They keep coming while another window is in front,

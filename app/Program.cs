@@ -22,8 +22,8 @@ namespace CCVoiceButton {
     static readonly Color On = Color.FromRgb(0xDD, 0x6B, 0x20);
 
     public MicWindow(string root, Target target, IListener ear, bool spaceKey) {
-      this.root = root; this.target = target; this.ear = ear; this.spaceKey = spaceKey;
-      WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; Topmost = true; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; Width = 28; Height = 28; Left = -5000; Top = -5000; Title = "CC Voice Button";
+      this.root = root; this.target = target; this.ear = ear; this.spaceKey = spaceKey; front = delegate { if (hwnd != IntPtr.Zero) Place(); };
+      WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; ShowActivated = false; ResizeMode = ResizeMode.NoResize; Width = 28; Height = 28; Left = -5000; Top = -5000; Title = "CC Voice Button";
       mic.Data = Geometry.Parse("M12,2 A3,3 0 0 0 9,5 L9,12 A3,3 0 0 0 15,12 L15,5 A3,3 0 0 0 12,2 Z M19,10 L19,12 A7,7 0 0 1 5,12 L5,10 M12,19 L12,22"); mic.StrokeThickness = 2; mic.StrokeStartLineCap = mic.StrokeEndLineCap = PenLineCap.Round; mic.StrokeLineJoin = PenLineJoin.Round;
       ring.StrokeThickness = 1.5; ring.Width = ring.Height = 26; ring.Visibility = Visibility.Hidden;
       var icon = new Canvas(); icon.Width = icon.Height = 24; icon.Children.Add(mic); var box = new Viewbox(); box.Child = icon; box.Width = box.Height = 15;
@@ -41,19 +41,26 @@ namespace CCVoiceButton {
       };
       Loaded += delegate {
         int d = 1; N.SystemParametersInfo(22, 0, ref d, 0); holdMs = Math.Min(450, (d + 1) * 250 - 40);
-        Run(Work); Run(delegate { while (true) { target.Refresh(); Thread.Sleep(target.Front ? 100 : 250); } });
+        Run(Work); Run(delegate { while (true) { target.Refresh(); if (!target.Front) Thread.Sleep(250); else for (int i = 0; i < 3; i++) { Thread.Sleep(25); if (target.Watch()) break; } } });
         var t = new DispatcherTimer(DispatcherPriority.Input); t.Interval = TimeSpan.FromMilliseconds(25); t.Tick += delegate { Place(); if (spaceKey) Space(); EnterKey((mode == Mode.Listening || mode == Mode.Writing) && target.Front && !elsewhere); }; t.Start(); Set(Mode.Idle, null);
+        N.SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);   // another window comes to the front: do not wait for the next look
       };
     }
     static void Run(ThreadStart f) { var t = new Thread(f); t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start(); }
     void Log(string s) { try { var f = System.IO.Path.Combine(root, "cc-voice-button.log"); if (File.Exists(f) && new FileInfo(f).Length > 200000) File.Delete(f); File.AppendAllText(f, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff ") + s + "\r\n"); } catch { } }
 
+    // The mic lies directly on Orca's window, not on top of everything: what covers Orca covers the mic too, with no delay.
+    void OnOrca() {
+      var o = target.Window; if (o == IntPtr.Zero) return; var over = N.GetWindow(o, 3); for (int i = 0; i < 400 && over != IntPtr.Zero; i++) { if (over == hwnd) return; over = N.GetWindow(over, 3); }
+      over = N.GetWindow(o, 3); bool top = over == IntPtr.Zero || (N.GetWindowLong(over, -20) & 8) != 0; N.SetWindowPos(hwnd, top ? IntPtr.Zero : over, 0, 0, 0, 0, 0x13);
+    }
+    readonly N.Happened front;
     void Place() {
-      bool text; var g = target.Last; var r = steady.Next(g, DateTime.UtcNow, target.Front || (target.Busy && target.Shown), mode != Mode.Idle && mode != Mode.Error, out text);
-      if (r.IsEmpty) { if (Visibility == Visibility.Visible) { Visibility = Visibility.Hidden; if (target.Front) Log("mic hidden: " + (g == null ? "" : g.What.ToString())); } placed = Rect.Empty; return; }
+      bool text; var g = target.Last; var r = steady.Next(g, DateTime.UtcNow, target.Here || (target.Busy && target.Shown), mode != Mode.Idle && mode != Mode.Error, target.Gone, out text);
+      if (r.IsEmpty) { if (Visibility == Visibility.Visible) { Visibility = Visibility.Hidden; if (target.Here) Log("mic hidden: " + (g == null ? "" : g.What.ToString()) + (target.Gone ? ", with its neighbour" : "")); } placed = Rect.Empty; return; }
       N.RECT w; if (g.Window.Width > 0 && N.GetWindowRect(target.Window, out w) && w.R - w.L == (int)g.Window.Width && w.B - w.T == (int)g.Window.Height) r.Offset(w.L - g.Window.X, w.T - g.Window.Y);   // you drag Orca's window: go with it
-      if (r != placed) { if (!placed.IsEmpty && Math.Abs(placed.X - r.X) > 2 && (DateTime.UtcNow - told).TotalMilliseconds > 500) { told = DateTime.UtcNow; Log("mic moved by " + (int)(r.X - placed.X) + " px" + (g.Follow ? " with its neighbour" : "")); } placed = r; label.Visibility = text ? Visibility.Visible : Visibility.Collapsed; face.Width = text ? Wide : Tall; N.SetWindowPos(hwnd, new IntPtr(-1), (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, 0x10); }
-      if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
+      if (r != placed) { if (!placed.IsEmpty && Math.Abs(placed.X - r.X) > 2 && (DateTime.UtcNow - told).TotalMilliseconds > 500) { told = DateTime.UtcNow; Log("mic moved by " + (int)(r.X - placed.X) + " px" + (g.Follow ? " with its neighbour" : "")); } placed = r; label.Visibility = text ? Visibility.Visible : Visibility.Collapsed; face.Width = text ? Wide : Tall; N.SetWindowPos(hwnd, IntPtr.Zero, (int)r.Left, (int)r.Top, (int)r.Width, (int)r.Height, 0x14); }
+      OnOrca(); if (Visibility != Visibility.Visible) { Visibility = Visibility.Visible; OnOrca(); }
       Fade(mode == Mode.Idle && (steady.Faded || !ready) ? 0.45 : 1);
     }
     double shade = 1; void Fade(double to) { if (to == shade) return; shade = to; face.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(160))); }

@@ -46,6 +46,18 @@ namespace CCVoiceButton {
     [DllImport("user32")] public static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32")] public static extern int SetWindowLong(IntPtr h, int i, int v);
     [DllImport("user32")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, int flags);
+    [DllImport("user32")] public static extern IntPtr GetWindow(IntPtr h, int which);
+    public delegate void Happened(IntPtr hook, int what, IntPtr h, int obj, int child, int thread, int time);
+    [DllImport("user32")] public static extern IntPtr SetWinEventHook(int from, int to, IntPtr mod, Happened f, int pid, int tid, int flags);
+    [DllImport("user32")] public static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32")] public static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("gdi32")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32")] public static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int fx, int fy, int how);
+    [DllImport("gdi32")] public static extern int GetDIBits(IntPtr dc, IntPtr bmp, int first, int lines, [Out] int[] bits, int[] head, int use);
+    [DllImport("gdi32")] public static extern bool DeleteObject(IntPtr o);
+    [DllImport("gdi32")] public static extern bool DeleteDC(IntPtr dc);
     [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32")] public static extern bool IsWindow(IntPtr h);
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
