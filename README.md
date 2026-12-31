@@ -5,8 +5,8 @@
 **A button for Claude Code's `/voice` feature, in [Orca](https://onorca.dev)'s message box.**
 
 It does not reinvent anything: Claude Code's own `/voice` does the listening and writing. Orca chats cannot run
-`/voice`, so this plugin gives it a button there. Your words appear in the box while you talk, and nothing is sent
-until you press Enter.
+`/voice`, so this plugin gives it a button there. Your words appear in the box while you talk. Hold to
+talk and let go to send, or click and press Enter yourself.
 
 *Not made, endorsed or supported by Anthropic or by Orca.*
 
@@ -16,9 +16,9 @@ until you press Enter.
 
 | You do | What happens |
 |---|---|
-| Hold **Space** in the message box, talk, let go | The words stay in the box |
-| Click the mic, talk, click again | The words stay in the box |
-| Press **Enter** while it listens | Writes down your last words, then sends |
+| Hold the mic, or **Space** in the message box, talk, let go | Sends your words, as you said them |
+| Click the mic, talk, click again | The words stay in the box, tidied up by Claude |
+| Press **Enter** while it listens | Sends your words, as you said them |
 | Right-click the mic | Cancels and takes the words back |
 | Switch to another window and keep talking | The words keep coming into Orca's message box |
 
@@ -77,6 +77,8 @@ Remove the plugin in Orca, then delete `%LOCALAPPDATA%\cc-voice-button`.
 
 ## Changes
 
+- **1.0.9** Hold the mic or Space, talk, and let go: the message is sent, without waiting for Enter. What you send by letting
+  go or with Enter is what you said, not Claude's tidied version. Click on and off to look at the words first.
 - **1.0.8** The button no longer shows for a moment over another window when you leave Orca, and no longer hangs in the air
   when you go to a chat or bot that is still loading.
 - **1.0.7** Fixes a memory leak: the button kept a little memory with every look at Orca's window, which added up to

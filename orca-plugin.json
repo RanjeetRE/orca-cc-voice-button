@@ -3,8 +3,8 @@
   "execution": "trusted-worker",
   "id": "cc-voice-button",
   "name": "CC Voice Button",
-  "version": "1.0.8",
-  "description": "A button for Claude Code's /voice feature, in Orca's message box. Click it or hold Space and talk: your words appear while you speak, and nothing is sent until you press Enter. Windows only. Not made by Anthropic.",
+  "version": "1.0.9",
+  "description": "A button for Claude Code's /voice feature, in Orca's message box. Hold it (or Space), talk and let go to send, or click it to look at your words before you send them. Windows only. Not made by Anthropic.",
   "author": {
     "name": "RanjeetRE"
   },

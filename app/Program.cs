@@ -16,7 +16,7 @@ namespace CCVoiceButton {
 
   class MicWindow : Window {
     readonly string root; readonly Target target; readonly IListener ear; readonly bool spaceKey;
-    Mode mode = Mode.Idle; string tip = ""; volatile bool stop, cancel, sendAfter, ready, elsewhere; bool enterKey, warned; readonly AutoResetEvent go = new AutoResetEvent(false); IntPtr hwnd;
+    Mode mode = Mode.Idle; string tip = ""; volatile bool stop, cancel, sendAfter, letGo, ready, elsewhere; bool enterKey, warned; readonly AutoResetEvent go = new AutoResetEvent(false); IntPtr hwnd;
     readonly Border back = new Border(); readonly System.Windows.Shapes.Path mic = new System.Windows.Shapes.Path(); readonly Ellipse ring = new Ellipse(); readonly ToolTip hint = new ToolTip(); readonly TextBlock label = new TextBlock(); readonly Grid face = new Grid(); const double Tall = Target.Tall, Wide = Target.Wide;
     DateTime down, spaceAt = DateTime.MinValue; bool startedByPress, spaceDown, spaceUsed, hotkey; int holdMs = 450; Rect placed = Rect.Empty; readonly Steady steady = new Steady(); DateTime told = DateTime.MinValue; DateTime lastUse = DateTime.UtcNow;
     static readonly Color On = Color.FromRgb(0xDD, 0x6B, 0x20);
@@ -33,7 +33,7 @@ namespace CCVoiceButton {
       hint.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x2A, 0x2A)); hint.Foreground = new SolidColorBrush(Color.FromRgb(0xE4, 0xE4, 0xE4)); hint.BorderBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x45)); hint.FontSize = 11; hint.Padding = new Thickness(8, 4, 8, 4); hint.Placement = System.Windows.Controls.Primitives.PlacementMode.Top; hint.VerticalOffset = -4;
       ToolTip = hint; MouseEnter += delegate { Paint(); }; MouseLeave += delegate { Paint(); };
       MouseLeftButtonDown += delegate { down = DateTime.UtcNow; CaptureMouse(); if (mode == Mode.Idle || mode == Mode.Error) { startedByPress = true; Begin(); } else startedByPress = false; };
-      MouseLeftButtonUp += delegate { ReleaseMouseCapture(); if (!startedByPress) Finish(); else if ((DateTime.UtcNow - down).TotalMilliseconds > 700) Finish(); };   // click = on/off, hold = while held
+      MouseLeftButtonUp += delegate { ReleaseMouseCapture(); if (!startedByPress) Finish(); else if ((DateTime.UtcNow - down).TotalMilliseconds > 700) LetGo(); };   // click = on/off, hold = while held, then send
       MouseRightButtonUp += delegate { Cancel(); };
       SourceInitialized += delegate {
         hwnd = new WindowInteropHelper(this).Handle; N.SetWindowLong(hwnd, -20, N.GetWindowLong(hwnd, -20) | 0x08000000 | 0x80);   // never takes the focus, not in Alt+Tab
@@ -72,16 +72,17 @@ namespace CCVoiceButton {
       if (isDown && !spaceDown) { spaceDown = true; spaceAt = DateTime.UtcNow; spaceUsed = false; foreach (var m in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }) if ((N.GetAsyncKeyState(m) & 0x8000) != 0) spaceUsed = true; }
       else if (isDown && !spaceUsed && (DateTime.UtcNow - spaceAt).TotalMilliseconds >= holdMs) {
         spaceUsed = true; if ((mode == Mode.Idle || mode == Mode.Error) && target.Focused()) { hotkey = N.RegisterHotKey(hwnd, 1, 0, 0x20); Keys.Edit(1, ""); Begin(); } else if (mode == Mode.Idle) Log("Space held, but " + target.Why);   // swallow the repeats, take back the one space
-      } else if (!isDown && spaceDown) { spaceDown = false; if (hotkey) { N.UnregisterHotKey(hwnd, 1); hotkey = false; Finish(); } }
+      } else if (!isDown && spaceDown) { spaceDown = false; if (hotkey) { N.UnregisterHotKey(hwnd, 1); hotkey = false; LetGo(); } }
     }
     public void Toggle() { if (mode == Mode.Idle || mode == Mode.Error) Begin(); else Finish(); }
-    void Begin() { stop = cancel = sendAfter = elsewhere = false; Set(Mode.Starting, null); go.Set(); }
+    void Begin() { stop = cancel = sendAfter = letGo = elsewhere = false; Set(Mode.Starting, null); go.Set(); }
     void Finish() { stop = true; }
+    void LetGo() { letGo = sendAfter = true; Finish(); }   // held, and let go: your words go off by themselves
     public void Cancel() { cancel = true; stop = true; }
 
     void Set(Mode m, string msg) {
       if (!Dispatcher.CheckAccess()) { Dispatcher.Invoke(new Action(delegate { Set(m, msg); })); return; }
-      mode = m; tip = msg ?? (m == Mode.Idle ? "Dictate with Claude Code's /voice: click, or hold Space" : m == Mode.Starting ? "Starting…" : m == Mode.Listening ? "Listening. Click to stop, Enter to send, right-click to cancel" : "Finishing…"); hint.Content = tip; Paint();
+      mode = m; tip = msg ?? (m == Mode.Idle ? "Click to dictate. Or hold it, or Space, and let go to send" : m == Mode.Starting ? "Starting…" : m == Mode.Listening ? "Listening. Click to stop, Enter to send, right-click to cancel" : "Finishing…"); hint.Content = tip; Paint();
       if (m == Mode.Error) { var t = new DispatcherTimer(); t.Interval = TimeSpan.FromSeconds(8); t.Tick += delegate { t.Stop(); if (mode == Mode.Error) Set(Mode.Idle, null); }; t.Start(); }
     }
     // Claude's own window, when it has a question, opens over Orca just above the message box.
@@ -118,7 +119,7 @@ namespace CCVoiceButton {
         if (!ear.Recording()) { self = true; break; } elsewhere = !target.Focused(); Thread.Sleep(60);   // Enter is only ours while the keyboard is in the message box
       }
       if (cancel) { ear.Cancel(); w.Undo(); Log("cancelled"); Set(Mode.Idle, null); return; }
-      Set(Mode.Writing, null); long t1 = sw.ElapsedMilliseconds; string last = ear.Stop(); if (last.Length + 15 < heard.Length && Typist.Fewer(heard, last)) { Log("Claude's final text was " + (heard.Length - last.Length) + " letters shorter than what it had shown: kept the longer one"); last = heard; } long t2 = sw.ElapsedMilliseconds; int live = w.Own.Length;
+      Set(Mode.Writing, null); long t1 = sw.ElapsedMilliseconds; string last = ear.Stop(); if (last.Length + 15 < heard.Length && Typist.Fewer(heard, last)) { Log("Claude's final text was " + (heard.Length - last.Length) + " letters shorter than what it had shown: kept the longer one"); last = heard; } if (sendAfter) last = Typist.AsSaid(heard, last); long t2 = sw.ElapsedMilliseconds; int live = w.Own.Length;
       // The box is not in front: your words wait here until it is, however long that takes. Click in the box or on the mic to get them, right-click to throw them away.
       bool sentBefore = false; int waits = 0, left = 0; stop = false;
       while (last.Length > 0 && !cancel) {
@@ -126,9 +127,10 @@ namespace CCVoiceButton {
         if (++waits == 10) Set(Mode.Writing, "Your words are waiting: click in the message box"); elsewhere = !target.Focused(); if (stop) { stop = false; target.Focus(); } Thread.Sleep(100);
       }
       Log("started in " + t0 + " ms, first words after " + first + " ms, " + last.Length + " letters after " + (t1 - t0) / 1000 + " s, finished in " + (t2 - t1) + " + " + (sw.ElapsedMilliseconds - t2) + " ms (live " + live + " letters, kept through " + w.Holds + " pauses up to " + w.Longest + " ms, corrected up to " + w.Back + " letters back, " + w.Puts + " times without the keyboard)" + (self ? ", stopped by itself" : "") + (w.Frozen ? ", you typed in between" : "") + (sentBefore ? ", you sent the message meanwhile, " + left + " letters put into the box again" : "") + (w.Bad ? ", the box does NOT show it all" : "") + (cancel ? ", thrown away" : ""));
-      if (sendAfter && !sentBefore && !w.Bad && !cancel && (last.Length == 0 || w.Own.Length > 0) && target.Focused()) {
-        Dispatcher.Invoke(new Action(delegate { mode = Mode.Idle; EnterKey(false); })); Thread.Sleep(80); Keys.Enter(); Log("sent with Enter"); Set(Mode.Idle, null); return;
+      if (sendAfter && !sentBefore && !w.Bad && !cancel && (last.Length == 0 ? !letGo : w.Own.Length > 0) && target.Focused()) {
+        Dispatcher.Invoke(new Action(delegate { mode = Mode.Idle; EnterKey(false); })); Thread.Sleep(80); Keys.Enter(); Log(letGo ? "let go: sent" : "sent with Enter"); Set(Mode.Idle, null); return;
       }
+      if (letGo && last.Length > 0) Log("let go: not sent" + (cancel ? ", cancelled" : sentBefore ? ", you sent it yourself" : w.Bad ? ", the box does not show it all" : ", the keyboard is elsewhere"));
       if (last.Length == 0) Set(Mode.Error, "Heard no words"); else if (w.Bad) Set(Mode.Error, "Please check the text in the box"); else Set(Mode.Idle, null);
       } finally { target.Busy = false; }
     }

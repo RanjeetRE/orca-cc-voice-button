@@ -283,6 +283,23 @@ namespace CCVoiceButton {
 
     // The same words as before, or only the first part of them.
     public static bool Fewer(string before, string now) { return Letters(before).StartsWith(Letters(now), StringComparison.Ordinal); }
+    // For sending: your words as you saw them, letter by letter, not Claude's tidied version. Only the last ones, that were not on its screen yet, are added.
+    public static string AsSaid(string live, string last) {
+      string x = Letters(live), y = Letters(last); if (x.Length == 0) return last; if (x.StartsWith(y, StringComparison.Ordinal)) return live;
+      if (y.StartsWith(x, StringComparison.Ordinal)) { int p = 0, n = 0; while (n < x.Length) if (char.IsLetterOrDigit(last[p++])) n++; return Join(live, live.Length, last, p); }
+      var a = Regex.Matches(live, "\\S+"); var b = Regex.Matches(last, "\\S+");
+      for (int need = Math.Min(3, a.Count); need > 1; need--)   // the last place where both have the same three words, else two that are there only once
+        for (int i = a.Count - 1; i >= need - 1 && i > a.Count - (need == 3 ? 40 : 4); i--) for (int d = 0; d <= 120; d++) {
+          int j = i + (d % 2 == 0 ? d / 2 : -(d + 1) / 2); if (j < need - 1 || j >= b.Count) continue; bool same = Letters(a[i].Value).Length > 0; for (int q = 0; q < need && same; q++) same = Letters(a[i - q].Value) == Letters(b[j - q].Value);
+          if (same && need < 3 && Regex.Matches(" " + Words(last) + " ", "(?= " + Words(live.Substring(a[i - need + 1].Index, a[i].Index + a[i].Length - a[i - need + 1].Index)) + " )").Count > 1) same = false;
+          if (same) return Join(live, a[i].Index + a[i].Length, last, b[j].Index + b[j].Length);
+        }
+      return y.Length <= x.Length && b.Count > 0 && Letters(a[a.Count - 1].Value) == Letters(b[b.Count - 1].Value) ? live : last;   // hardly anything in common: rather reworded than a word lost
+    }
+    static string Words(string s) { return Regex.Replace(Regex.Replace(s.ToLowerInvariant(), "[^\\w\\s]|_", ""), "\\s+", " ").Trim(); }
+    static string Join(string live, int to, string last, int from) {
+      var more = last.Substring(from); if (Letters(more).Length == 0) return live.Substring(0, to); int e = to; while (e > 0 && !char.IsLetterOrDigit(live[e - 1])) e--; int f = from; while (f > 0 && !char.IsLetterOrDigit(last[f - 1])) f--; return live.Substring(0, e) + last.Substring(f);
+    }
     // The words that come after the ones already in the box. Rather a word twice than a word lost.
     public static string New(string had, string text) {
       if (text.StartsWith(had, StringComparison.Ordinal)) return text.Substring(had.Length); if (Fewer(had, text)) return "";
